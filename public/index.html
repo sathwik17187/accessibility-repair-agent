@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Crawler Agent — Route & Interaction Explorer</title>
+  <title>Accessibility Crawler &amp; Auditor Dashboard</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
@@ -11,13 +11,14 @@
     <div class="brand">
       <span class="brand-dot" aria-hidden="true"></span>
       <div>
-        <h1>Crawler Agent</h1>
-        <p class="subtitle">Automated route, page-state, form, and interaction-path discovery</p>
+        <h1>Crawler Agent &amp; Auditor</h1>
+        <p class="subtitle">Route discovery, page-state replay, axe-core &amp; custom accessibility auditing</p>
       </div>
     </div>
     <div class="topbar-actions">
       <span id="run-status-badge" class="badge badge-idle">Idle</span>
-      <button id="export-btn" class="btn btn-secondary" type="button" disabled>Export JSON</button>
+      <button id="export-btn" class="btn btn-secondary" type="button" disabled>Export Crawl JSON</button>
+      <button id="export-audit-btn" class="btn btn-secondary" type="button" disabled>Export Audit JSON</button>
     </div>
   </header>
 
@@ -67,6 +68,17 @@
           <button id="start-btn" class="btn btn-primary" type="submit">Start Crawl</button>
         </div>
       </form>
+
+      <div class="audit-bar" role="region" aria-label="Accessibility Audit Controls">
+        <div class="audit-bar-left">
+          <label class="checkbox-label">
+            <input id="audit-ai-toggle" type="checkbox" />
+            <span>Explain with local AI (Ollama, optional)</span>
+          </label>
+          <span id="audit-status-badge" class="badge badge-idle">Audit Idle</span>
+        </div>
+        <button id="run-audit-btn" class="btn btn-primary" type="button" disabled>Run Audit</button>
+      </div>
     </section>
 
     <section class="kpi-grid" aria-label="Crawl Summary">
@@ -96,8 +108,13 @@
       </div>
     </section>
 
-    <section class="workspace" aria-label="Crawl Explorer">
-      <aside class="sidebar card">
+    <div class="main-mode-tabs" role="tablist" aria-label="Workspace views">
+      <button id="mode-tab-crawl" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="workspace-crawl">Crawl Explorer</button>
+      <button id="mode-tab-audit" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-audit">Audit Findings (<span id="audit-tab-count">0</span>)</button>
+    </div>
+
+    <section id="workspace-crawl" class="workspace" role="tabpanel" aria-labelledby="mode-tab-crawl">
+      <aside class="sidebar card" aria-label="Discovered Routes Sidebar">
         <div class="sidebar-header">
           <h2>Discovered Routes</h2>
           <input id="route-filter" type="search" placeholder="Filter by path or title..." aria-label="Filter discovered routes" />
@@ -107,7 +124,7 @@
         </ul>
 
         <div class="log-section">
-          <h3>Live Crawler Stream</h3>
+          <h3>Live Stream</h3>
           <ul id="event-log" class="event-log" aria-live="polite"></ul>
         </div>
       </aside>
@@ -127,13 +144,13 @@
           </div>
 
           <div class="tabs" role="tablist" aria-label="Route detail sections">
-            <button class="tab active" role="tab" aria-selected="true" data-tab="overview">Overview & Screenshot</button>
-            <button class="tab" role="tab" aria-selected="false" data-tab="forms">Forms (<span id="tab-forms-count">0</span>)</button>
-            <button class="tab" role="tab" aria-selected="false" data-tab="elements">Interactive Elements (<span id="tab-elements-count">0</span>)</button>
-            <button class="tab" role="tab" aria-selected="false" data-tab="paths">States & Paths (<span id="tab-paths-count">0</span>)</button>
+            <button id="detail-tab-overview" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview" data-tab="overview">Overview &amp; Screenshot</button>
+            <button id="detail-tab-forms" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-forms" data-tab="forms">Forms (<span id="tab-forms-count">0</span>)</button>
+            <button id="detail-tab-elements" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-elements" data-tab="elements">Interactive Elements (<span id="tab-elements-count">0</span>)</button>
+            <button id="detail-tab-paths" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-paths" data-tab="paths">States &amp; Paths (<span id="tab-paths-count">0</span>)</button>
           </div>
 
-          <div id="panel-overview" class="tab-panel">
+          <div id="panel-overview" class="tab-panel" role="tabpanel" aria-labelledby="detail-tab-overview">
             <div class="overview-grid">
               <div>
                 <h3>Page Preview</h3>
@@ -157,22 +174,167 @@
             </div>
           </div>
 
-          <div id="panel-forms" class="tab-panel hidden">
+          <div id="panel-forms" class="tab-panel hidden" role="tabpanel" aria-labelledby="detail-tab-forms">
             <div id="detail-forms"></div>
           </div>
 
-          <div id="panel-elements" class="tab-panel hidden">
+          <div id="panel-elements" class="tab-panel hidden" role="tabpanel" aria-labelledby="detail-tab-elements">
             <div id="detail-elements"></div>
           </div>
 
-          <div id="panel-paths" class="tab-panel hidden">
+          <div id="panel-paths" class="tab-panel hidden" role="tabpanel" aria-labelledby="detail-tab-paths">
             <h3>Probed Page States</h3>
             <div id="detail-states"></div>
-            <h3 style="margin-top: 1.25rem;">Interaction Paths</h3>
+            <h3 class="section-gap">Interaction Paths</h3>
             <div id="detail-paths"></div>
           </div>
         </div>
       </section>
+    </section>
+
+    <section id="workspace-audit" class="audit-workspace hidden" role="tabpanel" aria-labelledby="mode-tab-audit">
+      <div class="disclaimer-banner" role="note">
+        Automated checks cover only a subset of accessibility barriers. Finding zero automated violations does not mean a site is fully accessible; manual review and keyboard testing are still required.
+      </div>
+
+      <section class="audit-kpi-grid" aria-label="Audit Summary Counts">
+        <div class="kpi card">
+          <span class="kpi-label">Violations</span>
+          <strong id="audit-count-violation" class="kpi-value val-err">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Needs Review</span>
+          <strong id="audit-count-review" class="kpi-value val-warn">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Best Practice</span>
+          <strong id="audit-count-best" class="kpi-value val-info">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Routes Audited</span>
+          <strong id="audit-coverage-routes" class="kpi-value">0 / 0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">States Audited</span>
+          <strong id="audit-coverage-states" class="kpi-value">0 / 0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Skipped Targets</span>
+          <strong id="audit-coverage-skipped" class="kpi-value">0</strong>
+        </div>
+      </section>
+
+      <div id="audit-ai-banner" class="ai-banner hidden" role="status"></div>
+
+      <div id="audit-skipped-panel" class="card skipped-panel hidden" aria-label="Skipped Pages and States">
+        <h2>Skipped Pages &amp; States</h2>
+        <ul id="audit-skipped-list" class="simple-list"></ul>
+      </div>
+
+      <div class="card filter-bar" role="region" aria-label="Filter Audit Findings">
+        <div class="field">
+          <label for="filter-status">Status</label>
+          <select id="filter-status">
+            <option value="">All statuses</option>
+            <option value="violation">Violation</option>
+            <option value="needs-review">Needs review</option>
+            <option value="best-practice">Best practice</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="filter-severity">Severity</label>
+          <select id="filter-severity">
+            <option value="">All severities</option>
+            <option value="critical">Critical</option>
+            <option value="serious">Serious</option>
+            <option value="moderate">Moderate</option>
+            <option value="minor">Minor</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="filter-route">Route</label>
+          <select id="filter-route">
+            <option value="">All routes</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="filter-rule">Rule</label>
+          <select id="filter-rule">
+            <option value="">All rules</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="workspace audit-grid">
+        <aside class="sidebar card" aria-label="Audit Findings List">
+          <div class="sidebar-header">
+            <h2>Findings (<span id="findings-visible-count">0</span>)</h2>
+          </div>
+          <ul id="findings-list" class="route-list" aria-live="polite">
+            <li class="empty-state">Run a crawl and click <strong>Run Audit</strong> to inspect findings.</li>
+          </ul>
+          <div class="log-section">
+            <h3>Audit Progress Stream</h3>
+            <ul id="audit-event-log" class="event-log" aria-live="polite"></ul>
+          </div>
+        </aside>
+
+        <section class="inspector card" aria-label="Finding Detail View">
+          <div id="finding-detail-empty" class="empty-state">
+            Select a finding on the left to inspect WCAG references, selector, HTML snippet, screenshot, and remediation guidance.
+          </div>
+          <div id="finding-detail-content" class="hidden">
+            <div class="inspector-header">
+              <div>
+                <h2 id="finding-title">Finding Title</h2>
+                <p id="finding-meta-line" class="muted"></p>
+              </div>
+              <div class="detail-badges">
+                <span id="finding-status-badge" class="badge"></span>
+                <span id="finding-severity-badge" class="badge"></span>
+              </div>
+            </div>
+
+            <div class="finding-detail-grid">
+              <div class="meta-lists">
+                <div>
+                  <h3>Rule &amp; WCAG Reference</h3>
+                  <p id="finding-rule-wcag" class="muted"></p>
+                  <p id="finding-description"></p>
+                </div>
+                <div>
+                  <h3>Selector &amp; States</h3>
+                  <p><code id="finding-selector"></code></p>
+                  <p id="finding-states" class="muted"></p>
+                </div>
+                <div>
+                  <h3>Failure Summary</h3>
+                  <p id="finding-failure"></p>
+                </div>
+                <div>
+                  <h3>Suggested Fix</h3>
+                  <p id="finding-remediation"></p>
+                  <a id="finding-help-link" class="detail-url hidden" href="#" target="_blank" rel="noopener noreferrer">Rule documentation</a>
+                </div>
+                <div id="finding-ai-box" class="ai-box hidden">
+                  <h3>AI-Generated Explanation <span class="badge badge-info">AI</span></h3>
+                  <p id="finding-ai-text"></p>
+                </div>
+              </div>
+              <div class="meta-lists">
+                <div>
+                  <h3>HTML Snippet (escaped text)</h3>
+                  <pre id="finding-html" class="code-block"></pre>
+                </div>
+                <div>
+                  <h3>Evidence Screenshot</h3>
+                  <div id="finding-screenshot-box" class="screenshot-box"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
     </section>
   </main>
 

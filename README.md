@@ -6,34 +6,35 @@ Build an end-to-end, 6-agent pipeline in **Node.js + TypeScript** that explores 
 ## Current Status
 
 - [x] **1. Crawler Agent & Frontend Dashboard** — Implemented in `src/agents/crawler.ts`, `src/types/crawler.ts`, `src/server.ts`, `src/cli.ts`, and `public/` with live SSE progress streaming, a built-in `/demo-target` test app, and Vitest integration tests (`tests/crawler.test.ts`).
+- [x] **2. Accessibility Auditor Agent** — Implemented in `src/agents/auditor.ts`, `src/agents/auditor/`, `src/types/auditor.ts`, `src/llm/ollamaClient.ts`, and `src/utils/browser.ts` with `@axe-core/playwright` (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, plus separate `best-practice`), deterministic state replay, stable SHA-256 finding IDs, custom checks (`custom-focus-visible`, `custom-placeholder-only-label`, `custom-generic-link-text`, `custom-suspicious-alt`), optional local Ollama explanation/review (off by default), CLI, HTTP/SSE API, and Audit Findings dashboard panel (`tests/auditor.unit.test.ts`, `tests/auditor.test.ts`).
+  - **Corrections applied vs. original plan**: added `wcag22aa` tag; delegated heading order & landmark checks to axe's `best-practice` tag (classified as `best-practice`, not `violation`); preserved axe `incomplete` results as `needs-review`; omitted Lighthouse (duplicates axe); replayed recorded Crawler states after page reload.
 
 ### What Has To Be Done Next
-- [ ] **2. Accessibility Auditor Agent** (`@axe-core/playwright`, optional Lighthouse, custom WCAG/DOM checks).
 - [ ] **3. User-Simulation Agent** (keyboard navigation, form validation, modal focus trap & return).
 - [ ] **4. Execution Harness, Telemetry & Observatory Agent** (`events.jsonl`, stage spans, failure diagnosis).
-- [ ] **5. Local Ollama Client** (`http://127.0.0.1:11434`, structured JSON output, offline fallback).
-- [ ] **6. Root-Cause Agent & Repair Agent** (clustering, source-code mapping, minimal unified diff patches).
-- [ ] **7. Evaluator Agent** (before/after re-auditing, regression checks, final report).
-- [ ] **8. MCP Servers** (`a11y-browser` and `a11y-observatory` over `stdio`).
+- [ ] **5. Root-Cause Agent & Repair Agent** (clustering, source-code mapping, minimal unified diff patches).
+- [ ] **6. Evaluator Agent** (before/after re-auditing, regression checks, final report).
+- [ ] **7. MCP Servers** (`a11y-browser` and `a11y-observatory` over `stdio`).
 
-### How to Build the Next Agent (2. Accessibility Auditor Agent)
-1. **Install dependency**:
-   ```bash
-   npm install @axe-core/playwright
-   ```
-2. **Define output contracts (`src/types/auditor.ts`)**:
-   - Create `zod` schemas for `AuditFinding` (`id`, `routeUrl`, `ruleId`, `wcagRef`, `severity`, `selector`, `htmlSnippet`, `sourceTool`, `remediationHint`) and `AuditFindingsReport` (`02-audit-findings.json`).
-3. **Implement the Auditor (`src/agents/auditor.ts`)**:
-   - Read `CrawlManifest` (`01-crawl-manifest.json`) from the Crawler Agent.
-   - Launch Playwright Chromium (with the same `window.__name` `addInitScript` shim used in `src/agents/crawler.ts`) and visit each discovered route and probed state.
-   - Run `new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()` and normalize violations.
-   - Run custom deterministic Playwright checks (heading level skips, missing `<main>`/`<nav>` landmarks, unassociated form inputs, and `Tab` focus-visibility checks).
-   - Optionally run Lighthouse when `--lighthouse` is enabled.
-4. **Wire into Backend & Frontend**:
-   - Add `POST /api/audit/:runId` and `GET /api/audit/:runId` in `src/server.ts` to run the Auditor on an existing crawl manifest and save `runs/<runId>/02-audit-findings.json`.
-   - Add an **Audit Findings** tab/panel in `public/` to display severity counts, WCAG references, affected selectors, and evidence.
-5. **Verify (`tests/auditor.test.ts`)**:
-   - Crawl `/demo-target` and assert the Auditor detects the unlabeled `coupon` input on `/demo-target/checkout` and outputs a valid `02-audit-findings.json`.
+*(Note: `src/llm/ollamaClient.ts` for local Ollama `http://127.0.0.1:11434` with structured JSON output and offline fallback is already implemented and shared across upcoming agents.)*
+
+### How to Build the Next Agent (3. User-Simulation Agent)
+1. **Define output contracts (`src/types/simulator.ts`)**:
+   - Create `zod` schemas for `SimulationScenarioResult`, `SimulationIssue` (with stable IDs, `routeUrl`, `scenarioType`, `severity`, `wcagRef`, `selector`, `evidence`, `screenshotPath`), and `SimulationReport` (`03-simulation-report.json`).
+   - Reuse `isValidRunId` and `resolveSafeRunDir` from `src/types/auditor.ts` so run paths stay safely inside `runs/`.
+2. **Implement the User-Simulation Agent (`src/agents/simulator.ts`)**:
+   - Read `CrawlManifest` (`runs/<runId>/01-crawl-manifest.json`) and reuse the shared Playwright helpers in `src/utils/browser.ts` (`launchBrowser`, `createConfiguredContext`, `waitForPageReady`, safe close helpers).
+   - **Keyboard navigation**: Tab and Shift+Tab through each route to detect keyboard traps, illogical focus order, unreachable interactive controls, and skipped skip-links.
+   - **Form completion & validation**: Submit empty and invalid forms (safe local/demo forms only or opt-in flag) and verify visible error messages, `aria-invalid`, `aria-describedby`, and `aria-live` announcements.
+   - **Modal & dialog focus management**: Open recorded modal triggers from `pageStates`, verify focus moves into the dialog, stays trapped inside while open, closes on `Escape`, and returns to the trigger element on close.
+   - Optionally use `src/llm/ollamaClient.ts` to suggest meaningful user flows with a full deterministic fallback when Ollama is off.
+3. **Wire into CLI, Backend & Dashboard**:
+   - Add `npm run simulate -- <runId>` in `src/cli.ts` and `package.json`.
+   - Add `POST /api/simulate/:runId`, `GET /api/simulate/:runId`, and SSE progress streaming `GET /api/simulate/:runId/events` in `src/server.ts` (enforcing `400`/`404`/`409` like `/api/audit/:runId`).
+   - Add a **User Simulation** tab/panel in `public/` using `textContent` (never `innerHTML`) for any untrusted page output.
+4. **Verify (`tests/simulator.test.ts`)**:
+   - Test keyboard traps, illogical focus order, form validation announcements, and modal focus trap + `Escape` focus return against dedicated `/sim-fixtures/*` routes (without modifying `/demo-target` so Crawler tests stay at 3 routes).
+   - Confirm deterministic mode passes with Ollama offline and `03-simulation-report.json` validates against `SimulationReportSchema`.
 
 ---
 
@@ -118,12 +119,12 @@ agentic_ai project/
 ### 2. Accessibility Auditor Agent (`src/agents/auditor.ts`)
 - **Input**: `01-crawl-manifest.json`.
 - **Behavior**:
-  - Visits each discovered route/state in Playwright.
-  - Runs **`@axe-core/playwright`** (WCAG 2.0/2.1/2.2 A & AA rules).
-  - Runs **Lighthouse** accessibility category audit (optional flag for speed vs. depth).
-  - Runs custom deterministic Playwright checks: heading hierarchy skips, missing `<main>`/`<nav>` landmarks, unassociated form controls, and basic `Tab` focus-visibility checks.
+  - Visits each discovered route and replays each recorded non-initial `pageState` in Playwright (reloading cleanly first).
+  - Runs **`@axe-core/playwright`** with `wcag2a, wcag2aa, wcag21a, wcag21aa, wcag22aa` (`violations` → `violation`, `incomplete` → `needs-review`) and separately with `best-practice` (for heading order, landmarks, etc., with `wcagRef: []`).
+  - Runs custom deterministic checks that axe does not cover: `custom-focus-visible`, `custom-placeholder-only-label`, `custom-generic-link-text`, and `custom-suspicious-alt`.
+  - Optionally enriches findings with plain-language explanations and text reviews via local Ollama (`src/llm/ollamaClient.ts`) after saving deterministic results first.
 - **Output (`02-audit-findings.json`)**:
-  - Normalized findings with `id`, `route`, `ruleId`, `wcagRef`, `severity`, `selector`, `htmlSnippet`, `sourceTool`, and screenshot paths.
+  - Normalized findings with stable SHA-256 `id`, `status`, `routeUrl`, `stateId`, `alsoSeenIn`, `ruleId`, `wcagRef`, `severity`, `selector`, `htmlSnippet`, `sourceTool`, `screenshotPath`, and optional `aiExplanation`.
 
 ### 3. User-Simulation Agent (`src/agents/simulator.ts`)
 - **Input**: `01-crawl-manifest.json`.
@@ -243,3 +244,45 @@ npm test
 2. **Form & Label Extraction**: On `/demo-target/checkout`, the `coupon` input is flagged with **Missing label** while `fullName` and `shipping` show their labels.
 3. **Interactive State Probing**: On `/demo-target`, clicking `Open Promo Modal` is recorded as a `modal-open` state (`revealedDialogs: 1`).
 4. **Live Stream & Export**: The **Live Crawler Stream** logs `visit` and `discovered` events in real time, and **Export JSON** downloads a valid `CrawlManifest`.
+
+---
+
+## How to Run & Test (Accessibility Auditor Agent)
+
+### 1. Run via CLI
+After running a crawl (which outputs `runs/<runId>/01-crawl-manifest.json`):
+```bash
+npm run audit -- <runId>
+```
+Optional flags:
+- `--ai` — Enable optional local Ollama explanation & text review (off by default).
+- `--no-screenshots` — Skip element/page evidence screenshots.
+- `--timeout <ms>` — Per-page navigation timeout (default `30000`).
+- `--state-timeout <ms>` — Per-state replay timeout (default `15000`).
+- `--host <url>` / `--model <name>` / `--max-ai <n>` — Override `.env.example` Ollama settings.
+
+### 2. Run via Dashboard & HTTP API
+Start the server with `npm run dev` and open `http://127.0.0.1:4173`:
+- Run a crawl (e.g. **Use Demo Target** → **Start Crawl**), then click **Run Audit**.
+- Optional: check **Explain with local AI (Ollama, optional)** before clicking **Run Audit**.
+- API endpoints:
+  - `POST /api/audit/:runId` (`202` started, `400` invalid run ID, `404` missing manifest, `409` audit already running)
+  - `GET /api/audit/:runId` (status and `AuditFindingsReport`)
+  - `GET /api/audit/:runId/events` (SSE stream: `audit-started`, `page-audited`, `state-audited`, `page-skipped`, `audit-finished`)
+  - `GET /api/audit/:runId/screenshots/:filename` (evidence PNG screenshots)
+
+### 3. Output Format & Limitations
+- Saved atomically to `runs/<runId>/02-audit-findings.json` (schema version `1.0`), validated by `AuditFindingsReportSchema`.
+- Saved **before** optional Ollama review starts so slow/offline models never lose deterministic findings.
+- Findings are separated into `violation`, `needs-review`, and `best-practice`. Best-practice rules (e.g. `heading-order`, `landmark-one-main`) carry `wcagRef: []`.
+- Finding IDs are stable SHA-256 hashes of `ruleId + routePath + normalizedSelector` (independent of state, timestamp, run ID, port, screenshot path, or AI text).
+- **Important limitation**: Automated checks detect only a subset of accessibility barriers. Zero automated violations does **not** mean a page is fully accessible or WCAG compliant; keyboard traps, focus order, form submission, and modal focus return are out of scope for Agent 2 (covered by Agent 3 and manual testing).
+- Test fixtures for Agent 2 are served separately at `/audit-fixtures` (not linked from `/demo-target`).
+
+### 4. Optional Local Ollama Settings (`.env.example`)
+```dotenv
+OLLAMA_HOST=http://127.0.0.1:11434
+OLLAMA_MODEL=qwen3.5:4b
+AUDIT_AI_REVIEW=false
+AUDIT_AI_MAX_ITEMS=25
+```

@@ -3,7 +3,15 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CrawlerAgent } from './agents/crawler.js';
+import { loadAuditReport, loadManifestForRun, runAudit } from './agents/auditor.js';
 import { CrawlConfigSchema, type CrawlEvent, type CrawlManifest } from './types/crawler.js';
+import {
+  AuditConfigSchema,
+  isValidRunId,
+  resolveSafeRunDir,
+  type AuditEvent,
+  type AuditFindingsReport,
+} from './types/auditor.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -21,7 +29,18 @@ interface RunRecord {
   error?: string;
 }
 
+interface AuditRecord {
+  runId: string;
+  status: 'running' | 'complete' | 'partial' | 'failed';
+  startedAt: string;
+  events: AuditEvent[];
+  listeners: Set<http.ServerResponse>;
+  report: AuditFindingsReport | null;
+  error?: string;
+}
+
 const runs = new Map<string, RunRecord>();
+const audits = new Map<string, AuditRecord>();
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -29,6 +48,7 @@ const MIME_TYPES: Record<string, string> = {
   '.js': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
   '.svg': 'image/svg+xml',
+  '.png': 'image/png',
 };
 
 function sendJson(res: http.ServerResponse, status: number, data: unknown) {
@@ -45,6 +65,14 @@ async function readBody(req: http.IncomingMessage): Promise<string> {
 }
 
 function broadcastEvent(record: RunRecord, event: CrawlEvent) {
+  record.events.push(event);
+  const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+  for (const res of record.listeners) {
+    res.write(payload);
+  }
+}
+
+function broadcastAuditEvent(record: AuditRecord, event: AuditEvent) {
   record.events.push(event);
   const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
   for (const res of record.listeners) {
@@ -138,6 +166,209 @@ function serveDemoTarget(pathname: string, res: http.ServerResponse): boolean {
   return false;
 }
 
+/**
+ * Separate test routes for Agent 2 (never linked from /demo-target so Crawler tests stay at 3 routes).
+ */
+function serveAuditFixtures(pathname: string, res: http.ServerResponse): boolean {
+  const sendHtml = (html: string, status = 200) => {
+    res.writeHead(status, { 'Content-Type': 'text/html; charset=utf-8' });
+    res.end(html);
+    return true;
+  };
+
+  if (pathname === '/audit-fixtures' || pathname === '/audit-fixtures/') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Audit Fixtures Index</title></head>
+<body>
+  <main>
+    <h1>Audit Fixtures</h1>
+    <nav aria-label="Fixture pages">
+      <ul>
+        <li><a href="/audit-fixtures/focus-no-outline">Focus: outline removed (violation)</a></li>
+        <li><a href="/audit-fixtures/focus-box-shadow">Focus: box-shadow ring (pass)</a></li>
+        <li><a href="/audit-fixtures/focus-within-parent">Focus: :focus-within on parent (pass)</a></li>
+        <li><a href="/audit-fixtures/focus-after">Focus: ::after indicator (pass)</a></li>
+        <li><a href="/audit-fixtures/focus-default">Focus: browser default (pass)</a></li>
+        <li><a href="/audit-fixtures/focus-text-input">Focus: empty text input outline removed (needs-review)</a></li>
+        <li><a href="/audit-fixtures/placeholder-bad">Placeholder-only label (needs-review)</a></li>
+        <li><a href="/audit-fixtures/placeholder-good">Proper label + placeholder (pass)</a></li>
+        <li><a href="/audit-fixtures/generic-link-bad">Generic link text (needs-review)</a></li>
+        <li><a href="/audit-fixtures/generic-link-good">Descriptive link text (pass)</a></li>
+        <li><a href="/audit-fixtures/alt-bad">Suspicious alt text (needs-review)</a></li>
+        <li><a href="/audit-fixtures/alt-good">Descriptive alt text (pass)</a></li>
+        <li><a href="/audit-fixtures/modal-hidden-input">Modal with unlabeled input (state replay)</a></li>
+        <li><a href="/audit-fixtures/unlabeled-no-placeholder">Truly unlabeled input (axe label, WCAG 4.1.2 critical)</a></li>
+        <li><a href="/audit-fixtures/broken-page">Broken page (HTTP 500)</a></li>
+      </ul>
+    </nav>
+  </main>
+</body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/focus-no-outline') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus No Outline</title>
+<style>button:focus, button:focus-visible { outline: none; box-shadow: none; }</style>
+</head>
+<body><main><h1>Focus Removed</h1><button id="bad-focus-btn" type="button">Action</button></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/focus-box-shadow') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus Box Shadow</title>
+<style>button { border: 1px solid #333; padding: 8px 16px; } button:focus, button:focus-visible { outline: none; box-shadow: 0 0 0 3px #2563eb; }</style>
+</head>
+<body><main><h1>Focus Box Shadow</h1><button id="shadow-focus-btn" type="button">Action</button></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/focus-within-parent') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus Within Parent</title>
+<style>
+  .wrap { padding: 12px; border: 2px solid transparent; display: inline-block; }
+  .wrap:focus-within { border-color: #2563eb; background: #eff6ff; }
+  button:focus, button:focus-visible { outline: none; }
+</style>
+</head>
+<body><main><h1>Focus Within Parent</h1><div class="wrap"><button id="parent-focus-btn" type="button">Action</button></div></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/focus-after') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus After Pseudo</title>
+<style>
+  button { position: relative; padding: 8px 16px; }
+  button::after { content: ''; position: absolute; inset: -4px; border: 2px solid #2563eb; opacity: 0; pointer-events: none; }
+  button:focus, button:focus-visible { outline: none; }
+  button:focus::after, button:focus-visible::after { opacity: 1; }
+</style>
+</head>
+<body><main><h1>Focus After</h1><button id="after-focus-btn" type="button">Action</button></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/focus-default') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus Browser Default</title></head>
+<body><main><h1>Browser Default Focus</h1><button id="default-focus-btn" type="button">Action</button></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/focus-text-input') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Focus Text Input</title>
+<style>input { border: 1px solid #666; padding: 8px; } input:focus, input:focus-visible { outline: none; box-shadow: none; }</style>
+</head>
+<body><main><h1>Text Field Focus</h1><label for="plain-input">Name</label><input id="plain-input" type="text" /></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/placeholder-bad') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Placeholder Only</title></head>
+<body><main><h1>Search</h1><input id="search-box" type="text" placeholder="Search products" /></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/placeholder-good') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Labeled With Placeholder</title></head>
+<body><main><h1>Search</h1><label for="search-box">Search products</label><input id="search-box" type="text" placeholder="e.g. headphones" /></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/generic-link-bad') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Generic Link Bad</title></head>
+<body><main><h1>Guide</h1><p>To read the full guide, <a id="bad-link" href="/audit-fixtures/generic-link-good">click here</a>.</p></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/generic-link-good') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Generic Link Good</title></head>
+<body><main><h1>Guide</h1><p><a id="good-link" href="/audit-fixtures">Read the accessibility audit fixtures guide</a>.</p></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/alt-bad') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Suspicious Alt Bad</title></head>
+<body><main><h1>Gallery</h1><img id="bad-img" alt="image123.png" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%232563eb'/%3E%3C/svg%3E" width="64" height="64" /></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/alt-good') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Suspicious Alt Good</title></head>
+<body><main><h1>Gallery</h1><img id="good-img" alt="Blue square status swatch" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%232563eb'/%3E%3C/svg%3E" width="64" height="64" /></main></body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/modal-hidden-input') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Modal Hidden Input Fixture</title></head>
+<body>
+  <main>
+    <h1>Promo Page</h1>
+    <button id="open-modal-btn" type="button" aria-haspopup="dialog" data-modal-target="secret-modal" onclick="document.getElementById('secret-modal').showModal()">Open Promo Modal</button>
+    <dialog id="secret-modal" aria-label="Promo Code">
+      <h2>Enter Promo</h2>
+      <input id="modal-unlabeled-code" name="modalCode" type="text" />
+      <button type="button" onclick="document.getElementById('secret-modal').close()">Close</button>
+    </dialog>
+  </main>
+</body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/unlabeled-no-placeholder') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Unlabeled Input Fixture</title></head>
+<body>
+  <main>
+    <h1>Unlabeled Form</h1>
+    <form action="/audit-fixtures" method="POST">
+      <label for="full-name">Full Name</label>
+      <input id="full-name" name="fullName" type="text" />
+      <input id="coupon-bare" name="coupon" type="text" />
+      <label for="shipping">Shipping Method</label>
+      <select id="shipping" name="shipping">
+        <option value="standard">Standard</option>
+      </select>
+      <button type="submit">Submit</button>
+    </form>
+  </main>
+</body>
+</html>`);
+  }
+
+  if (pathname === '/audit-fixtures/broken-page') {
+    return sendHtml('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Error</title></head><body><h1>500</h1></body></html>', 500);
+  }
+
+  return false;
+}
+
 export function createServer() {
   return http.createServer(async (req, res) => {
     const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
@@ -147,6 +378,11 @@ export function createServer() {
       return;
     }
 
+    if (serveAuditFixtures(pathname, res)) {
+      return;
+    }
+
+    // --- Crawler API ---
     if (req.method === 'POST' && pathname === '/api/crawl') {
       try {
         const rawBody = await readBody(req);
@@ -172,7 +408,7 @@ export function createServer() {
           .then(async (manifest) => {
             record.status = 'completed';
             record.manifest = manifest;
-            const runDir = path.join(RUNS_DIR, runId);
+            const runDir = resolveSafeRunDir(RUNS_DIR, runId);
             await fs.mkdir(runDir, { recursive: true });
             await fs.writeFile(
               path.join(runDir, '01-crawl-manifest.json'),
@@ -212,6 +448,10 @@ export function createServer() {
     const eventsMatch = pathname.match(/^\/api\/crawl\/([^/]+)\/events$/);
     if (req.method === 'GET' && eventsMatch) {
       const runId = decodeURIComponent(eventsMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
       const record = runs.get(runId);
       if (!record) {
         sendJson(res, 404, { error: `Run "${runId}" not found` });
@@ -243,6 +483,10 @@ export function createServer() {
     const runMatch = pathname.match(/^\/api\/crawl\/([^/]+)$/);
     if (req.method === 'GET' && runMatch) {
       const runId = decodeURIComponent(runMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
       const record = runs.get(runId);
       if (!record) {
         sendJson(res, 404, { error: `Run "${runId}" not found` });
@@ -256,6 +500,184 @@ export function createServer() {
         error: record.error ?? null,
         manifest: record.manifest,
       });
+      return;
+    }
+
+    // --- Auditor API ---
+    const auditStartMatch = pathname.match(/^\/api\/audit\/(.+?)\/events$/);
+    if (req.method === 'GET' && auditStartMatch) {
+      const runId = decodeURIComponent(auditStartMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = audits.get(runId);
+      if (!record) {
+        sendJson(res, 404, { error: `Audit "${runId}" not found` });
+        return;
+      }
+
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+
+      for (const pastEvent of record.events) {
+        res.write(`event: ${pastEvent.type}\ndata: ${JSON.stringify(pastEvent)}\n\n`);
+      }
+
+      if (record.status !== 'running') {
+        res.end();
+        return;
+      }
+
+      record.listeners.add(res);
+      req.on('close', () => {
+        record.listeners.delete(res);
+      });
+      return;
+    }
+
+    const auditScreenshotMatch = pathname.match(/^\/api\/audit\/([^/]+)\/screenshots\/([^/]+)$/);
+    if (req.method === 'GET' && auditScreenshotMatch) {
+      const runId = decodeURIComponent(auditScreenshotMatch[1]);
+      const filename = decodeURIComponent(auditScreenshotMatch[2]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      if (!/^[a-zA-Z0-9_-]+\.png$/.test(filename)) {
+        sendJson(res, 400, { error: `Invalid screenshot filename "${filename}"` });
+        return;
+      }
+      try {
+        const runDir = resolveSafeRunDir(RUNS_DIR, runId);
+        const shotPath = path.resolve(runDir, 'screenshots', filename);
+        const rel = path.relative(path.join(runDir, 'screenshots'), shotPath);
+        if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) {
+          sendJson(res, 400, { error: 'Invalid screenshot path' });
+          return;
+        }
+        const buf = await fs.readFile(shotPath);
+        res.writeHead(200, { 'Content-Type': 'image/png' });
+        res.end(buf);
+      } catch {
+        sendJson(res, 404, { error: 'Screenshot not found' });
+      }
+      return;
+    }
+
+    const auditMatch = pathname.match(/^\/api\/audit\/(.+)$/);
+    if (req.method === 'POST' && auditMatch) {
+      const runId = decodeURIComponent(auditMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+
+      const existing = audits.get(runId);
+      if (existing && existing.status === 'running') {
+        sendJson(res, 409, { error: `An audit is already running for run "${runId}".` });
+        return;
+      }
+
+      // Check manifest exists on disk (or in memory for in-flight safety)
+      try {
+        await loadManifestForRun(RUNS_DIR, runId);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          sendJson(res, 404, { error: `Crawl manifest not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid crawl manifest' });
+        return;
+      }
+
+      let bodyConfig = {};
+      try {
+        const rawBody = await readBody(req);
+        if (rawBody.trim()) {
+          bodyConfig = AuditConfigSchema.partial().parse(JSON.parse(rawBody));
+        }
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Invalid audit configuration',
+        });
+        return;
+      }
+
+      const record: AuditRecord = {
+        runId,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        events: [],
+        listeners: new Set(),
+        report: null,
+      };
+      audits.set(runId, record);
+
+      void runAudit(runId, {
+        runsDir: RUNS_DIR,
+        config: bodyConfig,
+        onEvent: (event) => broadcastAuditEvent(record, event),
+      })
+        .then((report) => {
+          record.status = report.status;
+          record.report = report;
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        })
+        .catch((err) => {
+          record.status = 'failed';
+          record.error = err instanceof Error ? err.message : String(err);
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        });
+
+      sendJson(res, 202, { runId, status: 'running' });
+      return;
+    }
+
+    if (req.method === 'GET' && auditMatch) {
+      const runId = decodeURIComponent(auditMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = audits.get(runId);
+      if (record) {
+        sendJson(res, 200, {
+          runId: record.runId,
+          status: record.status,
+          startedAt: record.startedAt,
+          error: record.error ?? null,
+          report: record.report,
+        });
+        return;
+      }
+
+      // Fall back to saved report on disk (e.g. CLI audit or server restart)
+      try {
+        const report = await loadAuditReport(RUNS_DIR, runId);
+        if (!report) {
+          sendJson(res, 404, { error: `Audit report not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 200, {
+          runId,
+          status: report.status,
+          startedAt: report.startedAt,
+          error: null,
+          report,
+        });
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load audit report' });
+      }
       return;
     }
 
@@ -293,7 +715,8 @@ if (isMain) {
   const port = Number(process.env.PORT || 4173);
   const server = createServer();
   server.listen(port, '127.0.0.1', () => {
-    console.log(`Crawler Agent UI & API running at http://127.0.0.1:${port}`);
+    console.log(`Accessibility Agent UI & API running at http://127.0.0.1:${port}`);
     console.log(`Built-in demo target available at http://127.0.0.1:${port}/demo-target`);
+    console.log(`Audit fixtures available at http://127.0.0.1:${port}/audit-fixtures`);
   });
 }

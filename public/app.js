@@ -3,7 +3,12 @@ const targetUrlInput = document.getElementById('target-url');
 const demoFillBtn = document.getElementById('demo-fill-btn');
 const startBtn = document.getElementById('start-btn');
 const exportBtn = document.getElementById('export-btn');
+const exportAuditBtn = document.getElementById('export-audit-btn');
 const statusBadge = document.getElementById('run-status-badge');
+
+const runAuditBtn = document.getElementById('run-audit-btn');
+const auditAiToggle = document.getElementById('audit-ai-toggle');
+const auditStatusBadge = document.getElementById('audit-status-badge');
 
 const kpiRoutes = document.getElementById('kpi-routes');
 const kpiForms = document.getElementById('kpi-forms');
@@ -22,22 +27,78 @@ const detailTitle = document.getElementById('detail-title');
 const detailUrl = document.getElementById('detail-url');
 const detailMeta = document.getElementById('detail-meta');
 
+const modeTabCrawl = document.getElementById('mode-tab-crawl');
+const modeTabAudit = document.getElementById('mode-tab-audit');
+const workspaceCrawl = document.getElementById('workspace-crawl');
+const workspaceAudit = document.getElementById('workspace-audit');
+const auditTabCount = document.getElementById('audit-tab-count');
+
+const auditCountViolation = document.getElementById('audit-count-violation');
+const auditCountReview = document.getElementById('audit-count-review');
+const auditCountBest = document.getElementById('audit-count-best');
+const auditCoverageRoutes = document.getElementById('audit-coverage-routes');
+const auditCoverageStates = document.getElementById('audit-coverage-states');
+const auditCoverageSkipped = document.getElementById('audit-coverage-skipped');
+const auditAiBanner = document.getElementById('audit-ai-banner');
+const auditSkippedPanel = document.getElementById('audit-skipped-panel');
+const auditSkippedList = document.getElementById('audit-skipped-list');
+
+const filterStatus = document.getElementById('filter-status');
+const filterSeverity = document.getElementById('filter-severity');
+const filterRoute = document.getElementById('filter-route');
+const filterRule = document.getElementById('filter-rule');
+const findingsVisibleCount = document.getElementById('findings-visible-count');
+const findingsListEl = document.getElementById('findings-list');
+const auditEventLogEl = document.getElementById('audit-event-log');
+
+const findingDetailEmpty = document.getElementById('finding-detail-empty');
+const findingDetailContent = document.getElementById('finding-detail-content');
+const findingTitle = document.getElementById('finding-title');
+const findingMetaLine = document.getElementById('finding-meta-line');
+const findingStatusBadge = document.getElementById('finding-status-badge');
+const findingSeverityBadge = document.getElementById('finding-severity-badge');
+const findingRuleWcag = document.getElementById('finding-rule-wcag');
+const findingDescription = document.getElementById('finding-description');
+const findingSelector = document.getElementById('finding-selector');
+const findingStates = document.getElementById('finding-states');
+const findingFailure = document.getElementById('finding-failure');
+const findingRemediation = document.getElementById('finding-remediation');
+const findingHelpLink = document.getElementById('finding-help-link');
+const findingAiBox = document.getElementById('finding-ai-box');
+const findingAiText = document.getElementById('finding-ai-text');
+const findingHtml = document.getElementById('finding-html');
+const findingScreenshotBox = document.getElementById('finding-screenshot-box');
+
 let currentRoutes = [];
 let currentPaths = [];
 let currentManifest = null;
+let currentAuditReport = null;
 let selectedUrl = null;
+let selectedFindingId = null;
 let activeEventSource = null;
+let activeAuditEventSource = null;
 
-function setBadge(text, variant) {
-  statusBadge.textContent = text;
-  statusBadge.className = `badge badge-${variant}`;
+function setBadge(el, text, variant) {
+  el.textContent = text;
+  el.className = `badge badge-${variant}`;
 }
 
-function appendLog(text) {
+function appendLog(listEl, text) {
   const li = document.createElement('li');
   li.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
-  eventLogEl.appendChild(li);
-  eventLogEl.scrollTop = eventLogEl.scrollHeight;
+  listEl.appendChild(li);
+  listEl.scrollTop = listEl.scrollHeight;
+}
+
+function clearElement(el) {
+  while (el.firstChild) el.removeChild(el.firstChild);
+}
+
+function makeEl(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  if (text !== undefined && text !== null) node.textContent = String(text);
+  return node;
 }
 
 function updateKpis(routes, paths, durationMs = null) {
@@ -49,30 +110,75 @@ function updateKpis(routes, paths, durationMs = null) {
   kpiDuration.textContent = durationMs !== null ? `${(durationMs / 1000).toFixed(2)}s` : '…';
 }
 
+function switchWorkspaceMode(mode) {
+  const isCrawl = mode === 'crawl';
+  modeTabCrawl.classList.toggle('active', isCrawl);
+  modeTabCrawl.setAttribute('aria-selected', String(isCrawl));
+  workspaceCrawl.classList.toggle('hidden', !isCrawl);
+
+  modeTabAudit.classList.toggle('active', !isCrawl);
+  modeTabAudit.setAttribute('aria-selected', String(!isCrawl));
+  workspaceAudit.classList.toggle('hidden', isCrawl);
+}
+
+function setupKeyboardTablist(tablistSelector, onSelect) {
+  const tablist = document.querySelector(tablistSelector);
+  if (!tablist) return;
+  const tabs = Array.from(tablist.querySelectorAll('[role="tab"]'));
+  tabs.forEach((tab, idx) => {
+    tab.addEventListener('keydown', (ev) => {
+      let nextIdx = -1;
+      if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabs.length;
+      else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (ev.key === 'Home') nextIdx = 0;
+      else if (ev.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx >= 0) {
+        ev.preventDefault();
+        tabs[nextIdx].focus();
+        onSelect(tabs[nextIdx]);
+      }
+    });
+  });
+}
+
 function renderRouteList() {
   const q = routeFilterInput.value.trim().toLowerCase();
   const filtered = currentRoutes.filter(
-    (r) => r.path.toLowerCase().includes(q) || r.title.toLowerCase().includes(q) || r.url.toLowerCase().includes(q)
+    (r) =>
+      r.path.toLowerCase().includes(q) ||
+      r.title.toLowerCase().includes(q) ||
+      r.url.toLowerCase().includes(q)
   );
 
-  routeListEl.innerHTML = '';
+  clearElement(routeListEl);
   if (filtered.length === 0) {
-    routeListEl.innerHTML = '<li class="empty-state">No matching routes discovered yet.</li>';
+    routeListEl.appendChild(makeEl('li', 'empty-state', 'No matching routes discovered yet.'));
     return;
   }
 
   for (const route of filtered) {
     const li = document.createElement('li');
-    const btn = document.createElement('button');
+    const btn = makeEl('button', `route-item ${route.url === selectedUrl ? 'active' : ''}`);
     btn.type = 'button';
-    btn.className = `route-item ${route.url === selectedUrl ? 'active' : ''}`;
-    btn.innerHTML = `
-      <div class="route-item-top">
-        <span>${escapeHtml(route.path || '/')}</span>
-        <span class="badge ${route.error ? 'badge-err' : 'badge-ok'}">${route.error ? 'ERR' : route.statusCode ?? 'OK'}</span>
-      </div>
-      <div class="route-item-sub">${escapeHtml(route.title)} · depth ${route.depth} · ${route.forms.length} forms · ${route.interactiveElements.length} controls</div>
-    `;
+
+    const top = makeEl('div', 'route-item-top');
+    top.appendChild(makeEl('span', '', route.path || '/'));
+    top.appendChild(
+      makeEl(
+        'span',
+        `badge ${route.error ? 'badge-err' : 'badge-ok'}`,
+        route.error ? 'ERR' : String(route.statusCode ?? 'OK')
+      )
+    );
+
+    const sub = makeEl(
+      'div',
+      'route-item-sub',
+      `${route.title} · depth ${route.depth} · ${route.forms.length} forms · ${route.interactiveElements.length} controls`
+    );
+
+    btn.appendChild(top);
+    btn.appendChild(sub);
     btn.addEventListener('click', () => {
       selectedUrl = route.url;
       renderRouteList();
@@ -99,137 +205,398 @@ function renderInspector(route) {
 
   // Screenshot
   const screenshotBox = document.getElementById('screenshot-box');
+  clearElement(screenshotBox);
   if (route.screenshotDataUrl) {
-    screenshotBox.innerHTML = `<img src="${route.screenshotDataUrl}" alt="Screenshot of ${escapeHtml(route.title)}" />`;
+    const img = document.createElement('img');
+    img.src = route.screenshotDataUrl;
+    img.alt = `Screenshot of ${route.title}`;
+    screenshotBox.appendChild(img);
   } else {
     screenshotBox.textContent = route.error ? `Error: ${route.error}` : 'No screenshot captured';
   }
 
   // Landmarks
   const landmarksEl = document.getElementById('detail-landmarks');
-  landmarksEl.innerHTML = route.landmarks.length
-    ? route.landmarks.map((l) => `<li class="chip">&lt;${escapeHtml(l.tag)}&gt; (${escapeHtml(l.role)})</li>`).join('')
-    : '<li class="muted">No landmarks detected</li>';
+  clearElement(landmarksEl);
+  if (route.landmarks.length) {
+    for (const l of route.landmarks) {
+      landmarksEl.appendChild(makeEl('li', 'chip', `<${l.tag}> (${l.role})`));
+    }
+  } else {
+    landmarksEl.appendChild(makeEl('li', 'muted', 'No landmarks detected'));
+  }
 
   // Headings
   const headingsEl = document.getElementById('detail-headings');
-  headingsEl.innerHTML = route.headings.length
-    ? route.headings.map((h) => `<li><strong>H${h.level}</strong>: ${escapeHtml(h.text)}</li>`).join('')
-    : '<li class="muted">No headings detected</li>';
+  clearElement(headingsEl);
+  if (route.headings.length) {
+    for (const h of route.headings) {
+      const li = document.createElement('li');
+      li.appendChild(makeEl('strong', '', `H${h.level}`));
+      li.appendChild(document.createTextNode(`: ${h.text}`));
+      headingsEl.appendChild(li);
+    }
+  } else {
+    headingsEl.appendChild(makeEl('li', 'muted', 'No headings detected'));
+  }
 
   // Links
   document.getElementById('detail-links-summary').textContent =
     `${route.links.internal.length} internal · ${route.links.external.length} external`;
   const linksEl = document.getElementById('detail-links');
-  linksEl.innerHTML = route.links.internal.length
-    ? route.links.internal.map((u) => `<li><code>${escapeHtml(u)}</code></li>`).join('')
-    : '<li class="muted">No internal links</li>';
+  clearElement(linksEl);
+  if (route.links.internal.length) {
+    for (const u of route.links.internal) {
+      const li = document.createElement('li');
+      li.appendChild(makeEl('code', '', u));
+      linksEl.appendChild(li);
+    }
+  } else {
+    linksEl.appendChild(makeEl('li', 'muted', 'No internal links'));
+  }
 
   // Forms
   const formsEl = document.getElementById('detail-forms');
+  clearElement(formsEl);
   if (route.forms.length === 0) {
-    formsEl.innerHTML = '<p class="muted">No forms discovered on this route.</p>';
+    formsEl.appendChild(makeEl('p', 'muted', 'No forms discovered on this route.'));
   } else {
-    formsEl.innerHTML = route.forms
-      .map(
-        (f) => `
-      <div class="subcard">
-        <div><strong>Form</strong> <code>${escapeHtml(f.selector)}</code> · ${escapeHtml(f.method)} ${escapeHtml(f.action || '(same page)')}</div>
-        <table>
-          <thead><tr><th>Type</th><th>Name / ID</th><th>Label</th><th>Required</th><th>Selector</th></tr></thead>
-          <tbody>
-            ${f.fields
-              .map(
-                (field) => `
-              <tr>
-                <td>${escapeHtml(field.type)}</td>
-                <td>${escapeHtml(field.name || field.id || '—')}</td>
-                <td>${field.label ? escapeHtml(field.label) : '<span class="badge badge-warn">Missing label</span>'}</td>
-                <td>${field.required ? 'Yes' : 'No'}</td>
-                <td><code>${escapeHtml(field.selector)}</code></td>
-              </tr>`
-              )
-              .join('')}
-          </tbody>
-        </table>
-      </div>`
-      )
-      .join('');
+    for (const f of route.forms) {
+      const card = makeEl('div', 'subcard');
+      const header = document.createElement('div');
+      header.appendChild(makeEl('strong', '', 'Form '));
+      header.appendChild(makeEl('code', '', f.selector));
+      header.appendChild(document.createTextNode(` · ${f.method} ${f.action || '(same page)'}`));
+      card.appendChild(header);
+
+      const table = document.createElement('table');
+      const thead = document.createElement('thead');
+      const hRow = document.createElement('tr');
+      for (const col of ['Type', 'Name / ID', 'Label', 'Required', 'Selector']) {
+        hRow.appendChild(makeEl('th', '', col));
+      }
+      thead.appendChild(hRow);
+      table.appendChild(thead);
+
+      const tbody = document.createElement('tbody');
+      for (const field of f.fields) {
+        const tr = document.createElement('tr');
+        tr.appendChild(makeEl('td', '', field.type));
+        tr.appendChild(makeEl('td', '', field.name || field.id || '—'));
+        const labelTd = document.createElement('td');
+        if (field.label) {
+          labelTd.textContent = field.label;
+        } else {
+          labelTd.appendChild(makeEl('span', 'badge badge-warn', 'Missing label'));
+        }
+        tr.appendChild(labelTd);
+        tr.appendChild(makeEl('td', '', field.required ? 'Yes' : 'No'));
+        const selTd = document.createElement('td');
+        selTd.appendChild(makeEl('code', '', field.selector));
+        tr.appendChild(selTd);
+        tbody.appendChild(tr);
+      }
+      table.appendChild(tbody);
+      card.appendChild(table);
+      formsEl.appendChild(card);
+    }
   }
 
   // Interactive Elements
   const elementsEl = document.getElementById('detail-elements');
+  clearElement(elementsEl);
   if (route.interactiveElements.length === 0) {
-    elementsEl.innerHTML = '<p class="muted">No interactive controls discovered.</p>';
+    elementsEl.appendChild(makeEl('p', 'muted', 'No interactive controls discovered.'));
   } else {
-    elementsEl.innerHTML = `
-      <table>
-        <thead><tr><th>Kind</th><th>Accessible Name</th><th>Tag / Role</th><th>Selector</th></tr></thead>
-        <tbody>
-          ${route.interactiveElements
-            .map(
-              (el) => `
-            <tr>
-              <td><span class="chip">${escapeHtml(el.kind)}</span></td>
-              <td>${escapeHtml(el.accessibleName)}</td>
-              <td><code>${escapeHtml(el.tag)}</code> ${el.role ? `(${escapeHtml(el.role)})` : ''}</td>
-              <td><code>${escapeHtml(el.selector)}</code></td>
-            </tr>`
-            )
-            .join('')}
-        </tbody>
-      </table>`;
+    const table = document.createElement('table');
+    const thead = document.createElement('thead');
+    const hRow = document.createElement('tr');
+    for (const col of ['Kind', 'Accessible Name', 'Tag / Role', 'Selector']) {
+      hRow.appendChild(makeEl('th', '', col));
+    }
+    thead.appendChild(hRow);
+    table.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const el of route.interactiveElements) {
+      const tr = document.createElement('tr');
+      const kindTd = document.createElement('td');
+      kindTd.appendChild(makeEl('span', 'chip', el.kind));
+      tr.appendChild(kindTd);
+      tr.appendChild(makeEl('td', '', el.accessibleName));
+      const tagTd = document.createElement('td');
+      tagTd.appendChild(makeEl('code', '', el.tag));
+      if (el.role) tagTd.appendChild(document.createTextNode(` (${el.role})`));
+      tr.appendChild(tagTd);
+      const selTd = document.createElement('td');
+      selTd.appendChild(makeEl('code', '', el.selector));
+      tr.appendChild(selTd);
+      tbody.appendChild(tr);
+    }
+    table.appendChild(tbody);
+    elementsEl.appendChild(table);
   }
 
   // States & Paths
   const statesEl = document.getElementById('detail-states');
-  statesEl.innerHTML = route.pageStates
-    .map(
-      (s) => `
-      <div class="subcard">
-        <strong>${escapeHtml(s.label)}</strong>
-        <div class="muted">Trigger: <code>${escapeHtml(s.triggerSelector || 'initial load')}</code> · Revealed dialogs: ${s.revealedDialogs} · New controls: ${s.revealedElements}</div>
-      </div>`
-    )
-    .join('');
+  clearElement(statesEl);
+  for (const s of route.pageStates) {
+    const card = makeEl('div', 'subcard');
+    card.appendChild(makeEl('strong', '', s.label));
+    const meta = makeEl('div', 'muted');
+    meta.appendChild(document.createTextNode('Trigger: '));
+    meta.appendChild(makeEl('code', '', s.triggerSelector || 'initial load'));
+    meta.appendChild(
+      document.createTextNode(
+        ` · Revealed dialogs: ${s.revealedDialogs} · New controls: ${s.revealedElements}`
+      )
+    );
+    card.appendChild(meta);
+    statesEl.appendChild(card);
+  }
 
   const pathsEl = document.getElementById('detail-paths');
+  clearElement(pathsEl);
   if (routePaths.length === 0) {
-    pathsEl.innerHTML = '<p class="muted">No interaction paths recorded for this route.</p>';
+    pathsEl.appendChild(makeEl('p', 'muted', 'No interaction paths recorded for this route.'));
   } else {
-    pathsEl.innerHTML = routePaths
-      .map(
-        (p) => `
-        <div class="subcard">
-          <div><span class="chip">${escapeHtml(p.type)}</span> <strong>${escapeHtml(p.description)}</strong></div>
-          <ol class="simple-list">${p.steps.map((st) => `<li>${escapeHtml(st)}</li>`).join('')}</ol>
-        </div>`
-      )
-      .join('');
+    for (const p of routePaths) {
+      const card = makeEl('div', 'subcard');
+      const head = document.createElement('div');
+      head.appendChild(makeEl('span', 'chip', p.type));
+      head.appendChild(document.createTextNode(' '));
+      head.appendChild(makeEl('strong', '', p.description));
+      card.appendChild(head);
+      const ol = makeEl('ol', 'simple-list');
+      for (const st of p.steps) {
+        ol.appendChild(makeEl('li', '', st));
+      }
+      card.appendChild(ol);
+      pathsEl.appendChild(card);
+    }
   }
 }
 
-function escapeHtml(str) {
-  return String(str)
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
+function statusBadgeVariant(status) {
+  if (status === 'violation') return 'err';
+  if (status === 'needs-review') return 'warn';
+  return 'info';
 }
 
-// Tab switching
-document.querySelectorAll('.tab').forEach((tabBtn) => {
-  tabBtn.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach((b) => {
-      b.classList.remove('active');
-      b.setAttribute('aria-selected', 'false');
-    });
-    document.querySelectorAll('.tab-panel').forEach((p) => p.classList.add('hidden'));
+function severityBadgeVariant(severity) {
+  if (severity === 'critical' || severity === 'serious') return 'err';
+  if (severity === 'moderate') return 'warn';
+  return 'neutral';
+}
 
-    tabBtn.classList.add('active');
-    tabBtn.setAttribute('aria-selected', 'true');
-    document.getElementById(`panel-${tabBtn.dataset.tab}`).classList.remove('hidden');
+function populateAuditFilters(report) {
+  const routes = Array.from(new Set(report.findings.map((f) => f.routeUrl))).sort();
+  const rules = Array.from(new Set(report.findings.map((f) => f.ruleId))).sort();
+
+  const prevRoute = filterRoute.value;
+  clearElement(filterRoute);
+  filterRoute.appendChild(makeEl('option', '', 'All routes')).value = '';
+  for (const r of routes) {
+    const opt = makeEl('option', '', r);
+    opt.value = r;
+    filterRoute.appendChild(opt);
+  }
+  filterRoute.value = routes.includes(prevRoute) ? prevRoute : '';
+
+  const prevRule = filterRule.value;
+  clearElement(filterRule);
+  filterRule.appendChild(makeEl('option', '', 'All rules')).value = '';
+  for (const r of rules) {
+    const opt = makeEl('option', '', r);
+    opt.value = r;
+    filterRule.appendChild(opt);
+  }
+  filterRule.value = rules.includes(prevRule) ? prevRule : '';
+}
+
+function getFilteredFindings() {
+  if (!currentAuditReport) return [];
+  const s = filterStatus.value;
+  const sev = filterSeverity.value;
+  const route = filterRoute.value;
+  const rule = filterRule.value;
+  return currentAuditReport.findings.filter((f) => {
+    if (s && f.status !== s) return false;
+    if (sev && f.severity !== sev) return false;
+    if (route && f.routeUrl !== route) return false;
+    if (rule && f.ruleId !== rule) return false;
+    return true;
   });
+}
+
+function renderAuditReport(report) {
+  currentAuditReport = report;
+  auditTabCount.textContent = String(report.findings.length);
+  auditCountViolation.textContent = String(report.summary.byStatus.violation ?? 0);
+  auditCountReview.textContent = String(report.summary.byStatus['needs-review'] ?? 0);
+  auditCountBest.textContent = String(report.summary.byStatus['best-practice'] ?? 0);
+  auditCoverageRoutes.textContent = `${report.coverage.routesAudited} / ${report.coverage.routesPlanned}`;
+  auditCoverageStates.textContent = `${report.coverage.statesAudited} / ${report.coverage.statesPlanned}`;
+  auditCoverageSkipped.textContent = String(report.coverage.skipped.length);
+
+  if (report.aiReview.enabled) {
+    auditAiBanner.classList.remove('hidden');
+    auditAiBanner.textContent =
+      `Local AI review (${report.tools.ollamaModel || 'unavailable'}): reviewed ${report.aiReview.reviewed}, failed ${report.aiReview.failed}. ${report.aiReview.message || ''}`;
+  } else {
+    auditAiBanner.classList.add('hidden');
+    auditAiBanner.textContent = '';
+  }
+
+  clearElement(auditSkippedList);
+  if (report.coverage.skipped.length > 0) {
+    auditSkippedPanel.classList.remove('hidden');
+    for (const sk of report.coverage.skipped) {
+      auditSkippedList.appendChild(
+        makeEl('li', '', `${sk.routeUrl} [state: ${sk.stateId}] — ${sk.reason}`)
+      );
+    }
+  } else {
+    auditSkippedPanel.classList.add('hidden');
+  }
+
+  populateAuditFilters(report);
+  renderFindingsList();
+  exportAuditBtn.disabled = false;
+}
+
+function renderFindingsList() {
+  const items = getFilteredFindings();
+  findingsVisibleCount.textContent = String(items.length);
+  clearElement(findingsListEl);
+
+  if (!currentAuditReport) {
+    findingsListEl.appendChild(
+      makeEl('li', 'empty-state', 'Run a crawl and click Run Audit to inspect findings.')
+    );
+    return;
+  }
+
+  if (items.length === 0) {
+    findingsListEl.appendChild(
+      makeEl('li', 'empty-state', 'No findings match the active filters.')
+    );
+    findingDetailContent.classList.add('hidden');
+    findingDetailEmpty.classList.remove('hidden');
+    return;
+  }
+
+  for (const f of items) {
+    const li = document.createElement('li');
+    const btn = makeEl('button', `route-item ${f.id === selectedFindingId ? 'active' : ''}`);
+    btn.type = 'button';
+
+    const top = makeEl('div', 'route-item-top');
+    top.appendChild(makeEl('span', '', f.ruleId));
+    top.appendChild(makeEl('span', `badge badge-${statusBadgeVariant(f.status)}`, f.status));
+
+    const wcagLabel = f.wcagRef.length ? `WCAG ${f.wcagRef.join(', ')}` : 'best-practice';
+    const sub = makeEl('div', 'route-item-sub', `${f.severity} · ${wcagLabel} · ${f.selector}`);
+
+    btn.appendChild(top);
+    btn.appendChild(sub);
+    btn.addEventListener('click', () => {
+      selectedFindingId = f.id;
+      renderFindingsList();
+      renderFindingDetail(f);
+    });
+    li.appendChild(btn);
+    findingsListEl.appendChild(li);
+  }
+
+  const active = items.find((f) => f.id === selectedFindingId) || items[0];
+  if (active) {
+    selectedFindingId = active.id;
+    renderFindingDetail(active);
+  }
+}
+
+function renderFindingDetail(f) {
+  findingDetailEmpty.classList.add('hidden');
+  findingDetailContent.classList.remove('hidden');
+
+  findingTitle.textContent = f.title;
+  findingMetaLine.textContent = `${f.id} · ${f.routeUrl} · source: ${f.sourceTool}`;
+  setBadge(findingStatusBadge, f.status, statusBadgeVariant(f.status));
+  setBadge(findingSeverityBadge, f.severity, severityBadgeVariant(f.severity));
+
+  const wcagText = f.wcagRef.length ? `WCAG ${f.wcagRef.join(', ')}` : 'No direct WCAG criterion (best practice)';
+  findingRuleWcag.textContent = `${f.ruleId} — ${wcagText}`;
+  findingDescription.textContent = f.description;
+  findingSelector.textContent = f.selector;
+
+  const also = f.alsoSeenIn.length ? ` (also seen in: ${f.alsoSeenIn.join(', ')})` : '';
+  findingStates.textContent = `Primary state: ${f.stateId}${also}`;
+
+  findingFailure.textContent = f.failureSummary;
+  findingRemediation.textContent = f.remediationHint;
+
+  if (f.helpUrl) {
+    findingHelpLink.href = f.helpUrl;
+    findingHelpLink.classList.remove('hidden');
+  } else {
+    findingHelpLink.classList.add('hidden');
+  }
+
+  if (f.aiExplanation) {
+    findingAiBox.classList.remove('hidden');
+    findingAiText.textContent = f.aiExplanation;
+  } else {
+    findingAiBox.classList.add('hidden');
+    findingAiText.textContent = '';
+  }
+
+  // Strictly render untrusted page HTML via textContent (never innerHTML)
+  findingHtml.textContent = f.htmlSnippet;
+
+  clearElement(findingScreenshotBox);
+  if (f.screenshotPath && currentAuditReport) {
+    const filename = f.screenshotPath.split('/').pop();
+    const img = document.createElement('img');
+    img.src = `/api/audit/${encodeURIComponent(currentAuditReport.runId)}/screenshots/${encodeURIComponent(filename)}`;
+    img.alt = `Screenshot evidence for ${f.ruleId} at ${f.selector}`;
+    findingScreenshotBox.appendChild(img);
+  } else {
+    findingScreenshotBox.textContent = 'No screenshot captured for this finding.';
+  }
+}
+
+// Route detail tab switching
+function activateDetailTab(tabBtn) {
+  document.querySelectorAll('#inspector-content .tab').forEach((b) => {
+    b.classList.remove('active');
+    b.setAttribute('aria-selected', 'false');
+  });
+  document.querySelectorAll('#inspector-content .tab-panel').forEach((p) => p.classList.add('hidden'));
+
+  tabBtn.classList.add('active');
+  tabBtn.setAttribute('aria-selected', 'true');
+  document.getElementById(`panel-${tabBtn.dataset.tab}`).classList.remove('hidden');
+}
+
+document.querySelectorAll('#inspector-content .tab').forEach((tabBtn) => {
+  tabBtn.addEventListener('click', () => activateDetailTab(tabBtn));
+});
+setupKeyboardTablist('#inspector-content .tabs', activateDetailTab);
+
+modeTabCrawl.addEventListener('click', () => switchWorkspaceMode('crawl'));
+modeTabAudit.addEventListener('click', () => switchWorkspaceMode('audit'));
+setupKeyboardTablist('.main-mode-tabs', (tab) => {
+  switchWorkspaceMode(tab === modeTabCrawl ? 'crawl' : 'audit');
+});
+
+document.addEventListener('keydown', (ev) => {
+  if (ev.key === 'Escape' && !workspaceAudit.classList.contains('hidden')) {
+    selectedFindingId = null;
+    findingDetailContent.classList.add('hidden');
+    findingDetailEmpty.classList.remove('hidden');
+    renderFindingsList();
+  }
 });
 
 demoFillBtn.addEventListener('click', () => {
@@ -237,6 +604,9 @@ demoFillBtn.addEventListener('click', () => {
 });
 
 routeFilterInput.addEventListener('input', renderRouteList);
+[filterStatus, filterSeverity, filterRoute, filterRule].forEach((el) => {
+  el.addEventListener('change', renderFindingsList);
+});
 
 exportBtn.addEventListener('click', () => {
   if (!currentManifest) return;
@@ -249,21 +619,122 @@ exportBtn.addEventListener('click', () => {
   URL.revokeObjectURL(url);
 });
 
+exportAuditBtn.addEventListener('click', () => {
+  if (!currentAuditReport) return;
+  const blob = new Blob([JSON.stringify(currentAuditReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${currentAuditReport.runId}-02-audit-findings.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+runAuditBtn.addEventListener('click', async () => {
+  if (!currentManifest) return;
+  if (activeAuditEventSource) {
+    activeAuditEventSource.close();
+    activeAuditEventSource = null;
+  }
+
+  const runId = currentManifest.runId;
+  runAuditBtn.disabled = true;
+  exportAuditBtn.disabled = true;
+  selectedFindingId = null;
+  clearElement(auditEventLogEl);
+  setBadge(auditStatusBadge, 'Starting Audit…', 'running');
+  switchWorkspaceMode('audit');
+
+  try {
+    const res = await fetch(`/api/audit/${encodeURIComponent(runId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        enableAi: auditAiToggle.checked,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || `Audit failed to start (HTTP ${res.status})`);
+    }
+
+    setBadge(auditStatusBadge, 'Auditing…', 'running');
+    appendLog(auditEventLogEl, `Started audit for ${runId}`);
+
+    const es = new EventSource(`/api/audit/${encodeURIComponent(runId)}/events`);
+    activeAuditEventSource = es;
+
+    es.addEventListener('audit-started', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(auditEventLogEl, `Planned ${msg.routesPlanned} route(s), ${msg.statesPlanned} state(s)`);
+    });
+
+    es.addEventListener('page-audited', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(auditEventLogEl, `Page audited: ${msg.routeUrl} (${msg.findingsCount} findings)`);
+    });
+
+    es.addEventListener('state-audited', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(auditEventLogEl, `State audited: ${msg.routeUrl} [${msg.stateId}] (${msg.findingsCount} findings)`);
+    });
+
+    es.addEventListener('page-skipped', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(auditEventLogEl, `SKIPPED ${msg.routeUrl} [${msg.stateId}]: ${msg.reason}`);
+    });
+
+    es.addEventListener('audit-finished', (ev) => {
+      const msg = JSON.parse(ev.data);
+      renderAuditReport(msg.report);
+      const variant = msg.status === 'complete' ? 'ok' : msg.status === 'partial' ? 'warn' : 'err';
+      setBadge(auditStatusBadge, `Audit ${msg.status}`, variant);
+      runAuditBtn.disabled = false;
+      appendLog(auditEventLogEl, `Audit finished (${msg.status})`);
+      es.close();
+      activeAuditEventSource = null;
+    });
+
+    es.onerror = () => {
+      if (auditStatusBadge.textContent === 'Auditing…') {
+        setBadge(auditStatusBadge, 'Audit Disconnected', 'warn');
+        runAuditBtn.disabled = false;
+      }
+      es.close();
+    };
+  } catch (err) {
+    setBadge(auditStatusBadge, 'Audit Failed', 'err');
+    runAuditBtn.disabled = false;
+    appendLog(auditEventLogEl, `Audit failed: ${err.message}`);
+  }
+});
+
 form.addEventListener('submit', async (e) => {
   e.preventDefault();
   if (activeEventSource) {
     activeEventSource.close();
     activeEventSource = null;
   }
+  if (activeAuditEventSource) {
+    activeAuditEventSource.close();
+    activeAuditEventSource = null;
+  }
 
   currentRoutes = [];
   currentPaths = [];
   currentManifest = null;
+  currentAuditReport = null;
   selectedUrl = null;
+  selectedFindingId = null;
   exportBtn.disabled = true;
-  eventLogEl.innerHTML = '';
+  exportAuditBtn.disabled = true;
+  runAuditBtn.disabled = true;
+  setBadge(auditStatusBadge, 'Audit Idle', 'idle');
+  auditTabCount.textContent = '0';
+  clearElement(eventLogEl);
   inspectorContent.classList.add('hidden');
   inspectorEmpty.classList.remove('hidden');
+  switchWorkspaceMode('crawl');
   renderRouteList();
   updateKpis([], []);
 
@@ -277,7 +748,7 @@ form.addEventListener('submit', async (e) => {
   };
 
   startBtn.disabled = true;
-  setBadge('Starting…', 'running');
+  setBadge(statusBadge, 'Starting…', 'running');
 
   try {
     const res = await fetch('/api/crawl', {
@@ -290,15 +761,15 @@ form.addEventListener('submit', async (e) => {
       throw new Error(data.error || 'Failed to start crawl');
     }
 
-    setBadge('Crawling…', 'running');
-    appendLog(`Started run ${data.runId}`);
+    setBadge(statusBadge, 'Crawling…', 'running');
+    appendLog(eventLogEl, `Started run ${data.runId}`);
 
     const es = new EventSource(`/api/crawl/${encodeURIComponent(data.runId)}/events`);
     activeEventSource = es;
 
     es.addEventListener('crawl:visit', (ev) => {
       const msg = JSON.parse(ev.data);
-      appendLog(`Visiting [depth ${msg.depth}] ${msg.url}`);
+      appendLog(eventLogEl, `Visiting [depth ${msg.depth}] ${msg.url}`);
     });
 
     es.addEventListener('crawl:discovered', (ev) => {
@@ -310,12 +781,15 @@ form.addEventListener('submit', async (e) => {
       }
       renderRouteList();
       updateKpis(currentRoutes, currentPaths);
-      appendLog(`Discovered ${msg.route.path} (${msg.route.forms.length} forms, ${msg.route.interactiveElements.length} controls)`);
+      appendLog(
+        eventLogEl,
+        `Discovered ${msg.route.path} (${msg.route.forms.length} forms, ${msg.route.interactiveElements.length} controls)`
+      );
     });
 
     es.addEventListener('crawl:error', (ev) => {
       const msg = JSON.parse(ev.data);
-      appendLog(`ERROR on ${msg.url}: ${msg.message}`);
+      appendLog(eventLogEl, `ERROR on ${msg.url}: ${msg.message}`);
     });
 
     es.addEventListener('crawl:complete', (ev) => {
@@ -329,24 +803,25 @@ form.addEventListener('submit', async (e) => {
         const active = currentRoutes.find((r) => r.url === selectedUrl);
         if (active) renderInspector(active);
       }
-      setBadge('Completed', 'ok');
+      setBadge(statusBadge, 'Completed', 'ok');
       exportBtn.disabled = false;
+      runAuditBtn.disabled = false;
       startBtn.disabled = false;
-      appendLog(`Completed in ${msg.manifest.durationMs}ms`);
+      appendLog(eventLogEl, `Completed in ${msg.manifest.durationMs}ms`);
       es.close();
       activeEventSource = null;
     });
 
     es.onerror = () => {
       if (statusBadge.textContent === 'Crawling…') {
-        setBadge('Disconnected', 'warn');
+        setBadge(statusBadge, 'Disconnected', 'warn');
         startBtn.disabled = false;
       }
       es.close();
     };
   } catch (err) {
-    setBadge('Failed', 'err');
+    setBadge(statusBadge, 'Failed', 'err');
     startBtn.disabled = false;
-    appendLog(`Failed: ${err.message}`);
+    appendLog(eventLogEl, `Failed: ${err.message}`);
   }
 });

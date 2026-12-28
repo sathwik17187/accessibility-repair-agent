@@ -1,4 +1,4 @@
-import { chromium, type Browser, type Page } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import {
   CrawlConfigSchema,
   CrawlManifestSchema,
@@ -9,6 +9,13 @@ import {
   type InteractionPath,
   type PageState,
 } from '../types/crawler.js';
+import {
+  createConfiguredContext,
+  launchBrowser,
+  safeCloseBrowser,
+  safeCloseContext,
+  safeClosePage,
+} from '../utils/browser.js';
 
 interface QueueItem {
   url: string;
@@ -65,11 +72,11 @@ export class CrawlerAgent {
 
     let browser: Browser | null = null;
     try {
-      browser = await chromium.launch({ headless: true });
-      const context = await browser.newContext({
+      browser = await launchBrowser(true);
+      const context = await createConfiguredContext(browser, {
         viewport: { width: 1280, height: 800 },
+        reducedMotion: 'no-preference',
       });
-      await context.addInitScript('window.__name = window.__name || function(t) { return t; };');
 
       while (queue.length > 0 && routes.length < config.maxPages) {
         const current = queue.shift()!;
@@ -218,24 +225,13 @@ export class CrawlerAgent {
             timestamp: new Date().toISOString(),
           });
         } finally {
-          await Promise.race([
-            page.close().catch(() => {}),
-            new Promise((r) => setTimeout(r, 500)),
-          ]);
+          await safeClosePage(page);
         }
       }
 
-      await Promise.race([
-        context.close().catch(() => {}),
-        new Promise((r) => setTimeout(r, 1000)),
-      ]);
+      await safeCloseContext(context);
     } finally {
-      if (browser) {
-        await Promise.race([
-          browser.close().catch(() => {}),
-          new Promise((r) => setTimeout(r, 1000)),
-        ]);
-      }
+      await safeCloseBrowser(browser);
     }
 
     const completedAt = new Date().toISOString();
