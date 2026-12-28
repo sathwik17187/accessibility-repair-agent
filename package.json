@@ -1,0 +1,24 @@
+{
+  "name": "accessibility-repair-agent",
+  "version": "0.1.0",
+  "description": "Crawler Agent and frontend dashboard for discovering web application routes, page states, forms, and interaction paths.",
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "dev": "tsx src/server.ts",
+    "start": "node dist/server.js",
+    "crawl": "tsx src/cli.ts",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "playwright": "^1.51.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}

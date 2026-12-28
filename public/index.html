@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Crawler Agent — Route & Interaction Explorer</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-dot" aria-hidden="true"></span>
+      <div>
+        <h1>Crawler Agent</h1>
+        <p class="subtitle">Automated route, page-state, form, and interaction-path discovery</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="run-status-badge" class="badge badge-idle">Idle</span>
+      <button id="export-btn" class="btn btn-secondary" type="button" disabled>Export JSON</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="card config-panel" aria-label="Crawl Configuration">
+      <form id="crawl-form" class="config-grid">
+        <div class="field field-url">
+          <label for="target-url">Target Web Application URL</label>
+          <div class="url-row">
+            <input
+              id="target-url"
+              name="targetUrl"
+              type="url"
+              required
+              placeholder="https://example.com or http://127.0.0.1:4173/demo-target"
+            />
+            <button id="demo-fill-btn" class="btn btn-ghost" type="button">Use Demo Target</button>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="max-depth">Max Depth</label>
+          <input id="max-depth" name="maxDepth" type="number" min="0" max="5" value="2" />
+        </div>
+
+        <div class="field">
+          <label for="max-pages">Max Pages</label>
+          <input id="max-pages" name="maxPages" type="number" min="1" max="100" value="15" />
+        </div>
+
+        <div class="toggles">
+          <label class="checkbox-label">
+            <input id="same-origin" type="checkbox" checked />
+            <span>Same-Origin Only</span>
+          </label>
+          <label class="checkbox-label">
+            <input id="probe-states" type="checkbox" checked />
+            <span>Probe Interactive States</span>
+          </label>
+          <label class="checkbox-label">
+            <input id="capture-screenshots" type="checkbox" checked />
+            <span>Capture Screenshots</span>
+          </label>
+        </div>
+
+        <div class="submit-wrap">
+          <button id="start-btn" class="btn btn-primary" type="submit">Start Crawl</button>
+        </div>
+      </form>
+    </section>
+
+    <section class="kpi-grid" aria-label="Crawl Summary">
+      <div class="kpi card">
+        <span class="kpi-label">Routes</span>
+        <strong id="kpi-routes" class="kpi-value">0</strong>
+      </div>
+      <div class="kpi card">
+        <span class="kpi-label">Forms</span>
+        <strong id="kpi-forms" class="kpi-value">0</strong>
+      </div>
+      <div class="kpi card">
+        <span class="kpi-label">Interactive Elements</span>
+        <strong id="kpi-elements" class="kpi-value">0</strong>
+      </div>
+      <div class="kpi card">
+        <span class="kpi-label">Page States</span>
+        <strong id="kpi-states" class="kpi-value">0</strong>
+      </div>
+      <div class="kpi card">
+        <span class="kpi-label">Interaction Paths</span>
+        <strong id="kpi-paths" class="kpi-value">0</strong>
+      </div>
+      <div class="kpi card">
+        <span class="kpi-label">Duration</span>
+        <strong id="kpi-duration" class="kpi-value">—</strong>
+      </div>
+    </section>
+
+    <section class="workspace" aria-label="Crawl Explorer">
+      <aside class="sidebar card">
+        <div class="sidebar-header">
+          <h2>Discovered Routes</h2>
+          <input id="route-filter" type="search" placeholder="Filter by path or title..." aria-label="Filter discovered routes" />
+        </div>
+        <ul id="route-list" class="route-list" aria-live="polite">
+          <li class="empty-state">Enter a URL and click <strong>Start Crawl</strong> to begin discovery.</li>
+        </ul>
+
+        <div class="log-section">
+          <h3>Live Crawler Stream</h3>
+          <ul id="event-log" class="event-log" aria-live="polite"></ul>
+        </div>
+      </aside>
+
+      <section class="inspector card" aria-label="Route Details">
+        <div id="inspector-empty" class="empty-state">
+          Select a discovered route on the left to inspect its landmarks, forms, interactive elements, page states, and interaction paths.
+        </div>
+
+        <div id="inspector-content" class="hidden">
+          <div class="inspector-header">
+            <div>
+              <h2 id="detail-title">Route Title</h2>
+              <a id="detail-url" href="#" target="_blank" rel="noopener noreferrer" class="detail-url"></a>
+            </div>
+            <span id="detail-meta" class="badge badge-neutral"></span>
+          </div>
+
+          <div class="tabs" role="tablist" aria-label="Route detail sections">
+            <button class="tab active" role="tab" aria-selected="true" data-tab="overview">Overview & Screenshot</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="forms">Forms (<span id="tab-forms-count">0</span>)</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="elements">Interactive Elements (<span id="tab-elements-count">0</span>)</button>
+            <button class="tab" role="tab" aria-selected="false" data-tab="paths">States & Paths (<span id="tab-paths-count">0</span>)</button>
+          </div>
+
+          <div id="panel-overview" class="tab-panel">
+            <div class="overview-grid">
+              <div>
+                <h3>Page Preview</h3>
+                <div id="screenshot-box" class="screenshot-box"></div>
+              </div>
+              <div class="meta-lists">
+                <div>
+                  <h3>Landmarks</h3>
+                  <ul id="detail-landmarks" class="chip-list"></ul>
+                </div>
+                <div>
+                  <h3>Headings</h3>
+                  <ul id="detail-headings" class="simple-list"></ul>
+                </div>
+                <div>
+                  <h3>Discovered Links</h3>
+                  <p id="detail-links-summary" class="muted"></p>
+                  <ul id="detail-links" class="simple-list"></ul>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div id="panel-forms" class="tab-panel hidden">
+            <div id="detail-forms"></div>
+          </div>
+
+          <div id="panel-elements" class="tab-panel hidden">
+            <div id="detail-elements"></div>
+          </div>
+
+          <div id="panel-paths" class="tab-panel hidden">
+            <h3>Probed Page States</h3>
+            <div id="detail-states"></div>
+            <h3 style="margin-top: 1.25rem;">Interaction Paths</h3>
+            <div id="detail-paths"></div>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

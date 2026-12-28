@@ -3,8 +3,37 @@
 ## Goal
 Build an end-to-end, 6-agent pipeline in **Node.js + TypeScript** that explores a target web application, runs deterministic accessibility audits and realistic user-interaction simulations, groups findings by source-code root cause, generates minimal reviewable code patches, and verifies the fixes with before-and-after regression evaluation.
 
-> [!NOTE]
-> The workspace is currently empty, and **Node.js v22.14.0** and **Git 2.49.0** are available. Building the orchestrator and agents in TypeScript/Node.js lets us use **Playwright**, **`@axe-core/playwright`**, and **Lighthouse** natively in one runtime.
+## Current Status
+
+- [x] **1. Crawler Agent & Frontend Dashboard** — Implemented in `src/agents/crawler.ts`, `src/types/crawler.ts`, `src/server.ts`, `src/cli.ts`, and `public/` with live SSE progress streaming, a built-in `/demo-target` test app, and Vitest integration tests (`tests/crawler.test.ts`).
+
+### What Has To Be Done Next
+- [ ] **2. Accessibility Auditor Agent** (`@axe-core/playwright`, optional Lighthouse, custom WCAG/DOM checks).
+- [ ] **3. User-Simulation Agent** (keyboard navigation, form validation, modal focus trap & return).
+- [ ] **4. Execution Harness, Telemetry & Observatory Agent** (`events.jsonl`, stage spans, failure diagnosis).
+- [ ] **5. Local Ollama Client** (`http://127.0.0.1:11434`, structured JSON output, offline fallback).
+- [ ] **6. Root-Cause Agent & Repair Agent** (clustering, source-code mapping, minimal unified diff patches).
+- [ ] **7. Evaluator Agent** (before/after re-auditing, regression checks, final report).
+- [ ] **8. MCP Servers** (`a11y-browser` and `a11y-observatory` over `stdio`).
+
+### How to Build the Next Agent (2. Accessibility Auditor Agent)
+1. **Install dependency**:
+   ```bash
+   npm install @axe-core/playwright
+   ```
+2. **Define output contracts (`src/types/auditor.ts`)**:
+   - Create `zod` schemas for `AuditFinding` (`id`, `routeUrl`, `ruleId`, `wcagRef`, `severity`, `selector`, `htmlSnippet`, `sourceTool`, `remediationHint`) and `AuditFindingsReport` (`02-audit-findings.json`).
+3. **Implement the Auditor (`src/agents/auditor.ts`)**:
+   - Read `CrawlManifest` (`01-crawl-manifest.json`) from the Crawler Agent.
+   - Launch Playwright Chromium (with the same `window.__name` `addInitScript` shim used in `src/agents/crawler.ts`) and visit each discovered route and probed state.
+   - Run `new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa']).analyze()` and normalize violations.
+   - Run custom deterministic Playwright checks (heading level skips, missing `<main>`/`<nav>` landmarks, unassociated form inputs, and `Tab` focus-visibility checks).
+   - Optionally run Lighthouse when `--lighthouse` is enabled.
+4. **Wire into Backend & Frontend**:
+   - Add `POST /api/audit/:runId` and `GET /api/audit/:runId` in `src/server.ts` to run the Auditor on an existing crawl manifest and save `runs/<runId>/02-audit-findings.json`.
+   - Add an **Audit Findings** tab/panel in `public/` to display severity counts, WCAG references, affected selectors, and evidence.
+5. **Verify (`tests/auditor.test.ts`)**:
+   - Crawl `/demo-target` and assert the Auditor detects the unlabeled `coupon` input on `/demo-target/checkout` and outputs a valid `02-audit-findings.json`.
 
 ---
 
@@ -181,8 +210,36 @@ Using `@modelcontextprotocol/sdk` over `stdio`:
 
 ---
 
-## Open Questions for Alignment
-Before I start implementing, please confirm:
-1. **Default Ollama Models**: Do you already have specific Ollama models pulled locally (e.g., `qwen2.5-coder`, `llama3.1`, `deepseek-coder-v2`), or should I default to `qwen2.5-coder:7b` for code/repair and `llama3.1:8b` for reasoning/observatory (configurable via `.env`)?
-2. **Target Application Type**: Should the Repair Agent focus on **React/TSX + CSS** and **plain HTML/CSS/JS** first?
-3. **Lighthouse Inclusion**: Should **Lighthouse** be opt-in via a `--lighthouse` flag alongside `axe-core` + Playwright for faster default runs?
+## How to Run & Test (Crawler Agent)
+
+### 1. Prerequisites
+```bash
+npm install
+npx playwright install chromium
+```
+
+### 2. Run the Crawler Frontend + API Server
+```bash
+npm run dev
+```
+Open `http://127.0.0.1:4173` in your browser.
+- Click **Use Demo Target** (fills `http://127.0.0.1:4173/demo-target`) and click **Start Crawl** (or enter any target URL).
+- Inspect discovered routes, screenshots, landmarks, headings, forms, interactive elements, probed page states, and interaction paths.
+- Click **Export JSON** to download `01-crawl-manifest.json` (also saved under `runs/<runId>/01-crawl-manifest.json`).
+
+### 3. Run via CLI
+```bash
+npm run crawl -- http://127.0.0.1:4173/demo-target 2 15
+```
+
+### 4. Run Automated Tests & Typecheck
+```bash
+npm run build
+npm test
+```
+
+### What to Verify
+1. **Route Discovery**: Crawling `/demo-target` discovers 3 routes (`/demo-target`, `/demo-target/checkout`, `/demo-target/settings`).
+2. **Form & Label Extraction**: On `/demo-target/checkout`, the `coupon` input is flagged with **Missing label** while `fullName` and `shipping` show their labels.
+3. **Interactive State Probing**: On `/demo-target`, clicking `Open Promo Modal` is recorded as a `modal-open` state (`revealedDialogs: 1`).
+4. **Live Stream & Export**: The **Live Crawler Stream** logs `visit` and `discovered` events in real time, and **Export JSON** downloads a valid `CrawlManifest`.
