@@ -9,32 +9,31 @@ Build an end-to-end, 6-agent pipeline in **Node.js + TypeScript** that explores 
 - [x] **2. Accessibility Auditor Agent** — Implemented in `src/agents/auditor.ts`, `src/agents/auditor/`, `src/types/auditor.ts`, `src/llm/ollamaClient.ts`, and `src/utils/browser.ts` with `@axe-core/playwright` (`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, plus separate `best-practice`), deterministic state replay, stable SHA-256 finding IDs, custom checks (`custom-focus-visible`, `custom-placeholder-only-label`, `custom-generic-link-text`, `custom-suspicious-alt`), optional local Ollama explanation/review (off by default), CLI, HTTP/SSE API, and Audit Findings dashboard panel (`tests/auditor.unit.test.ts`, `tests/auditor.test.ts`).
   - **Corrections applied vs. original plan**: added `wcag22aa` tag; delegated heading order & landmark checks to axe's `best-practice` tag (classified as `best-practice`, not `violation`); preserved axe `incomplete` results as `needs-review`; omitted Lighthouse (duplicates axe); replayed recorded Crawler states after page reload.
 
+- [x] **3. User-Simulation Agent** — Implemented in `src/agents/simulator.ts`, `src/types/simulator.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with keyboard navigation (`Tab`/`Shift+Tab` trap & focus-visibility checks), form completion & unannounced-validation checks, modal focus-entry/`Escape`/focus-return checks, optional local Ollama observation summaries, `/sim-fixtures/*` test targets, and Vitest integration tests (`tests/simulator.test.ts`).
+
 ### What Has To Be Done Next
-- [ ] **3. User-Simulation Agent** (keyboard navigation, form validation, modal focus trap & return).
-- [ ] **4. Execution Harness, Telemetry & Observatory Agent** (`events.jsonl`, stage spans, failure diagnosis).
-- [ ] **5. Root-Cause Agent & Repair Agent** (clustering, source-code mapping, minimal unified diff patches).
-- [ ] **6. Evaluator Agent** (before/after re-auditing, regression checks, final report).
-- [ ] **7. MCP Servers** (`a11y-browser` and `a11y-observatory` over `stdio`).
+- [ ] **4. Root-Cause Agent** (clusters `02-audit-findings.json` + `03-simulation-report.json` by component & source location).
+- [ ] **5. Execution Harness, Telemetry & Observatory Agent** (`events.jsonl`, stage spans, failure diagnosis).
+- [ ] **6. Repair Agent** (bounded source-code patches via local Ollama + build check).
+- [ ] **7. Evaluator Agent** (before/after re-auditing, regression checks, final report).
+- [ ] **8. MCP Servers** (`a11y-browser` and `a11y-observatory` over `stdio`).
 
 *(Note: `src/llm/ollamaClient.ts` for local Ollama `http://127.0.0.1:11434` with structured JSON output and offline fallback is already implemented and shared across upcoming agents.)*
 
-### How to Build the Next Agent (3. User-Simulation Agent)
-1. **Define output contracts (`src/types/simulator.ts`)**:
-   - Create `zod` schemas for `SimulationScenarioResult`, `SimulationIssue` (with stable IDs, `routeUrl`, `scenarioType`, `severity`, `wcagRef`, `selector`, `evidence`, `screenshotPath`), and `SimulationReport` (`03-simulation-report.json`).
-   - Reuse `isValidRunId` and `resolveSafeRunDir` from `src/types/auditor.ts` so run paths stay safely inside `runs/`.
-2. **Implement the User-Simulation Agent (`src/agents/simulator.ts`)**:
-   - Read `CrawlManifest` (`runs/<runId>/01-crawl-manifest.json`) and reuse the shared Playwright helpers in `src/utils/browser.ts` (`launchBrowser`, `createConfiguredContext`, `waitForPageReady`, safe close helpers).
-   - **Keyboard navigation**: Tab and Shift+Tab through each route to detect keyboard traps, illogical focus order, unreachable interactive controls, and skipped skip-links.
-   - **Form completion & validation**: Submit empty and invalid forms (safe local/demo forms only or opt-in flag) and verify visible error messages, `aria-invalid`, `aria-describedby`, and `aria-live` announcements.
-   - **Modal & dialog focus management**: Open recorded modal triggers from `pageStates`, verify focus moves into the dialog, stays trapped inside while open, closes on `Escape`, and returns to the trigger element on close.
-   - Optionally use `src/llm/ollamaClient.ts` to suggest meaningful user flows with a full deterministic fallback when Ollama is off.
-3. **Wire into CLI, Backend & Dashboard**:
-   - Add `npm run simulate -- <runId>` in `src/cli.ts` and `package.json`.
-   - Add `POST /api/simulate/:runId`, `GET /api/simulate/:runId`, and SSE progress streaming `GET /api/simulate/:runId/events` in `src/server.ts` (enforcing `400`/`404`/`409` like `/api/audit/:runId`).
-   - Add a **User Simulation** tab/panel in `public/` using `textContent` (never `innerHTML`) for any untrusted page output.
-4. **Verify (`tests/simulator.test.ts`)**:
-   - Test keyboard traps, illogical focus order, form validation announcements, and modal focus trap + `Escape` focus return against dedicated `/sim-fixtures/*` routes (without modifying `/demo-target` so Crawler tests stay at 3 routes).
-   - Confirm deterministic mode passes with Ollama offline and `03-simulation-report.json` validates against `SimulationReportSchema`.
+### How to Build the Next Agent (4. Root-Cause Agent)
+1. **Define output contracts (`src/types/rootCause.ts`)**:
+   - Create `zod` schemas for `RootCauseGroup` (`id`, `title`, `category`, `severity`, `affectedRoutes`, `linkedAuditFindingIds`, `linkedSimulationIssueIds`, `suspectedFiles`, `remediationStrategy`, `confidence`) and `RootCauseReport` (`04-root-causes.json`).
+2. **Build a lightweight source-code indexer (`src/utils/sourceIndex.ts`)**:
+   - Scan a target web app directory (`.html`, `.jsx`, `.tsx`, `.css`, `.js`, `.ts`) for IDs, class names, `data-testid`s, and component names matching selectors from `02-audit-findings.json` and `03-simulation-report.json`.
+3. **Implement the Root-Cause Agent (`src/agents/rootCause.ts`)**:
+   - Read `runs/<runId>/02-audit-findings.json` and `runs/<runId>/03-simulation-report.json`.
+   - Deterministically cluster repeated findings across routes (e.g. same `ruleId` + normalized selector/component pattern) and merge overlapping Auditor + Simulator issues (e.g., `custom-focus-visible` + `focus-invisible` on the same element).
+   - Optionally use `OllamaClient` (`src/llm/ollamaClient.ts`) to refine component grouping and remediation strategy, with deterministic fallback when Ollama is offline.
+4. **Wire into CLI, Backend & Dashboard**:
+   - Add `npm run root-cause -- <runId> <targetSrcDir>` in `src/cli.ts` and `package.json`.
+   - Add `POST /api/root-cause/:runId` and `GET /api/root-cause/:runId` in `src/server.ts`, plus a **Root Causes** tab in `public/`.
+5. **Verify (`tests/rootCause.test.ts`)**:
+   - Feed sample `02-audit-findings.json` and `03-simulation-report.json` fixtures and verify deduplication, cross-agent merging, and valid `04-root-causes.json` output.
 
 ---
 
@@ -286,3 +285,34 @@ OLLAMA_MODEL=qwen3.5:4b
 AUDIT_AI_REVIEW=false
 AUDIT_AI_MAX_ITEMS=25
 ```
+
+---
+
+## How to Run & Test (User-Simulation Agent)
+
+### 1. Run via CLI
+After running a crawl (which outputs `runs/<runId>/01-crawl-manifest.json`):
+```bash
+npm run simulate -- <runId>
+```
+Optional flags:
+- `--ai` — Summarize interaction issues with local Ollama (off by default).
+- `--no-screenshots` — Skip failure PNG screenshots.
+- `--max-tabs <n>` — Maximum `Tab` steps per page (default `30`).
+- `--timeout <ms>` — Per-page navigation timeout (default `30000`).
+
+### 2. Run via Dashboard & HTTP API
+Start the server with `npm run dev` and open `http://127.0.0.1:4173`:
+- Run a crawl (e.g. **Use Demo Target** → **Start Crawl**), then click **Run Simulation**.
+- Switch to the **User Simulation** tab to inspect executed scenarios, step logs, and detected issues.
+- Click **Export Sim JSON** to download `03-simulation-report.json` (also saved to `runs/<runId>/03-simulation-report.json`).
+- API endpoints:
+  - `POST /api/simulate/:runId` (`202` started, `400` invalid run ID, `404` missing manifest, `409` simulation already running)
+  - `GET /api/simulate/:runId` (status and `SimulationReport`)
+  - `GET /api/simulate/:runId/events` (SSE stream: `sim-started`, `route-sim-started`, `scenario-finished`, `route-skipped`, `sim-finished`)
+
+### 3. Built-in Simulation Fixtures
+You can also crawl and simulate these dedicated fixture URLs to see Agent 3 catch specific interaction failures:
+- `http://127.0.0.1:4173/sim-fixtures/keyboard-trap` — detects `keyboard-trap`
+- `http://127.0.0.1:4173/sim-fixtures/broken-modal` — detects `modal-focus-not-entered` and `modal-escape-failed`
+- `http://127.0.0.1:4173/sim-fixtures/unannounced-form` — detects `form-validation-unannounced`

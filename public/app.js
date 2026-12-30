@@ -4,11 +4,14 @@ const demoFillBtn = document.getElementById('demo-fill-btn');
 const startBtn = document.getElementById('start-btn');
 const exportBtn = document.getElementById('export-btn');
 const exportAuditBtn = document.getElementById('export-audit-btn');
+const exportSimBtn = document.getElementById('export-sim-btn');
 const statusBadge = document.getElementById('run-status-badge');
 
 const runAuditBtn = document.getElementById('run-audit-btn');
+const runSimBtn = document.getElementById('run-sim-btn');
 const auditAiToggle = document.getElementById('audit-ai-toggle');
 const auditStatusBadge = document.getElementById('audit-status-badge');
+const simStatusBadge = document.getElementById('sim-status-badge');
 
 const kpiRoutes = document.getElementById('kpi-routes');
 const kpiForms = document.getElementById('kpi-forms');
@@ -29,9 +32,25 @@ const detailMeta = document.getElementById('detail-meta');
 
 const modeTabCrawl = document.getElementById('mode-tab-crawl');
 const modeTabAudit = document.getElementById('mode-tab-audit');
+const modeTabSim = document.getElementById('mode-tab-sim');
 const workspaceCrawl = document.getElementById('workspace-crawl');
 const workspaceAudit = document.getElementById('workspace-audit');
+const workspaceSim = document.getElementById('workspace-sim');
 const auditTabCount = document.getElementById('audit-tab-count');
+const simTabCount = document.getElementById('sim-tab-count');
+
+const simCountScenarios = document.getElementById('sim-count-scenarios');
+const simCountPassed = document.getElementById('sim-count-passed');
+const simCountFailed = document.getElementById('sim-count-failed');
+const simCountIssues = document.getElementById('sim-count-issues');
+const simListEl = document.getElementById('sim-list');
+const simEventLogEl = document.getElementById('sim-event-log');
+const simDetailEmpty = document.getElementById('sim-detail-empty');
+const simDetailContent = document.getElementById('sim-detail-content');
+const simDetailTitle = document.getElementById('sim-detail-title');
+const simDetailMeta = document.getElementById('sim-detail-meta');
+const simDetailBadge = document.getElementById('sim-detail-badge');
+const simDetailBody = document.getElementById('sim-detail-body');
 
 const auditCountViolation = document.getElementById('audit-count-violation');
 const auditCountReview = document.getElementById('audit-count-review');
@@ -73,10 +92,12 @@ let currentRoutes = [];
 let currentPaths = [];
 let currentManifest = null;
 let currentAuditReport = null;
+let currentSimReport = null;
 let selectedUrl = null;
 let selectedFindingId = null;
 let activeEventSource = null;
 let activeAuditEventSource = null;
+let activeSimEventSource = null;
 
 function setBadge(el, text, variant) {
   el.textContent = text;
@@ -112,13 +133,20 @@ function updateKpis(routes, paths, durationMs = null) {
 
 function switchWorkspaceMode(mode) {
   const isCrawl = mode === 'crawl';
+  const isAudit = mode === 'audit';
+  const isSim = mode === 'sim';
+
   modeTabCrawl.classList.toggle('active', isCrawl);
   modeTabCrawl.setAttribute('aria-selected', String(isCrawl));
   workspaceCrawl.classList.toggle('hidden', !isCrawl);
 
-  modeTabAudit.classList.toggle('active', !isCrawl);
-  modeTabAudit.setAttribute('aria-selected', String(!isCrawl));
-  workspaceAudit.classList.toggle('hidden', isCrawl);
+  modeTabAudit.classList.toggle('active', isAudit);
+  modeTabAudit.setAttribute('aria-selected', String(isAudit));
+  workspaceAudit.classList.toggle('hidden', !isAudit);
+
+  modeTabSim.classList.toggle('active', isSim);
+  modeTabSim.setAttribute('aria-selected', String(isSim));
+  workspaceSim.classList.toggle('hidden', !isSim);
 }
 
 function setupKeyboardTablist(tablistSelector, onSelect) {
@@ -586,8 +614,11 @@ setupKeyboardTablist('#inspector-content .tabs', activateDetailTab);
 
 modeTabCrawl.addEventListener('click', () => switchWorkspaceMode('crawl'));
 modeTabAudit.addEventListener('click', () => switchWorkspaceMode('audit'));
+modeTabSim.addEventListener('click', () => switchWorkspaceMode('sim'));
 setupKeyboardTablist('.main-mode-tabs', (tab) => {
-  switchWorkspaceMode(tab === modeTabCrawl ? 'crawl' : 'audit');
+  if (tab === modeTabCrawl) switchWorkspaceMode('crawl');
+  else if (tab === modeTabAudit) switchWorkspaceMode('audit');
+  else switchWorkspaceMode('sim');
 });
 
 document.addEventListener('keydown', (ev) => {
@@ -719,18 +750,27 @@ form.addEventListener('submit', async (e) => {
     activeAuditEventSource.close();
     activeAuditEventSource = null;
   }
+  if (activeSimEventSource) {
+    activeSimEventSource.close();
+    activeSimEventSource = null;
+  }
 
   currentRoutes = [];
   currentPaths = [];
   currentManifest = null;
   currentAuditReport = null;
+  currentSimReport = null;
   selectedUrl = null;
   selectedFindingId = null;
   exportBtn.disabled = true;
   exportAuditBtn.disabled = true;
+  exportSimBtn.disabled = true;
   runAuditBtn.disabled = true;
+  runSimBtn.disabled = true;
   setBadge(auditStatusBadge, 'Audit Idle', 'idle');
+  setBadge(simStatusBadge, 'Sim Idle', 'idle');
   auditTabCount.textContent = '0';
+  simTabCount.textContent = '0';
   clearElement(eventLogEl);
   inspectorContent.classList.add('hidden');
   inspectorEmpty.classList.remove('hidden');
@@ -806,6 +846,7 @@ form.addEventListener('submit', async (e) => {
       setBadge(statusBadge, 'Completed', 'ok');
       exportBtn.disabled = false;
       runAuditBtn.disabled = false;
+      runSimBtn.disabled = false;
       startBtn.disabled = false;
       appendLog(eventLogEl, `Completed in ${msg.manifest.durationMs}ms`);
       es.close();
@@ -823,5 +864,188 @@ form.addEventListener('submit', async (e) => {
     setBadge(statusBadge, 'Failed', 'err');
     startBtn.disabled = false;
     appendLog(eventLogEl, `Failed: ${err.message}`);
+  }
+});
+
+
+function renderSimulationReport(report) {
+  currentSimReport = report;
+  simTabCount.textContent = String(report.issues.length);
+  simCountScenarios.textContent = String(report.coverage.scenariosExecuted);
+  const passed = report.scenarios.filter((s) => s.status === 'passed').length;
+  simCountPassed.textContent = String(passed);
+  simCountFailed.textContent = String(report.coverage.scenariosFailed);
+  simCountIssues.textContent = String(report.summary.totalIssues);
+  exportSimBtn.disabled = false;
+
+  clearElement(simListEl);
+  if (report.scenarios.length === 0 && report.issues.length === 0) {
+    simListEl.appendChild(makeEl('li', 'empty-state', 'No scenarios executed.'));
+    return;
+  }
+
+  for (const issue of report.issues) {
+    const li = document.createElement('li');
+    const btn = makeEl('button', 'route-item');
+    btn.type = 'button';
+
+    const top = makeEl('div', 'route-item-top');
+    top.appendChild(makeEl('span', '', issue.title));
+    top.appendChild(makeEl('span', 'badge badge-err', issue.severity));
+    btn.appendChild(top);
+    btn.appendChild(makeEl('div', 'route-item-sub', `${issue.category} · ${issue.selector}`));
+
+    btn.addEventListener('click', () => {
+      simDetailEmpty.classList.add('hidden');
+      simDetailContent.classList.remove('hidden');
+      simDetailTitle.textContent = issue.title;
+      simDetailMeta.textContent = `${issue.routeUrl} · step ${issue.stepIndex}`;
+      setBadge(simDetailBadge, issue.severity, 'err');
+      clearElement(simDetailBody);
+
+      const desc = makeEl('p', '', issue.description);
+      const sel = makeEl('p', 'muted', `Selector: ${issue.selector}`);
+      const ev = makeEl('pre', 'code-block', issue.evidence);
+      simDetailBody.append(desc, sel, ev);
+
+      if (issue.aiObservation) {
+        const aiBox = makeEl('div', 'ai-box');
+        aiBox.appendChild(makeEl('strong', '', 'AI Observation: '));
+        aiBox.appendChild(makeEl('span', '', issue.aiObservation));
+        simDetailBody.appendChild(aiBox);
+      }
+      if (issue.screenshotPath && currentSimReport) {
+        const box = makeEl('div', 'screenshot-box');
+        const img = document.createElement('img');
+        const file = issue.screenshotPath.split('/').pop();
+        img.src = `/api/audit/${encodeURIComponent(currentSimReport.runId)}/screenshots/${encodeURIComponent(file)}`;
+        img.alt = `Simulation failure screenshot for ${issue.title}`;
+        box.appendChild(img);
+        simDetailBody.appendChild(box);
+      }
+    });
+
+    li.appendChild(btn);
+    simListEl.appendChild(li);
+  }
+
+  for (const sc of report.scenarios) {
+    const li = document.createElement('li');
+    const btn = makeEl('button', 'route-item');
+    btn.type = 'button';
+
+    const top = makeEl('div', 'route-item-top');
+    top.appendChild(makeEl('span', '', sc.name));
+    const badgeCls = sc.status === 'passed' ? 'badge-ok' : sc.status === 'failed' ? 'badge-err' : 'badge-warn';
+    top.appendChild(makeEl('span', `badge ${badgeCls}`, sc.status));
+    btn.appendChild(top);
+    btn.appendChild(makeEl('div', 'route-item-sub', `${sc.type} · ${sc.stepsExecuted} steps · ${sc.durationMs}ms`));
+
+    btn.addEventListener('click', () => {
+      simDetailEmpty.classList.add('hidden');
+      simDetailContent.classList.remove('hidden');
+      simDetailTitle.textContent = sc.name;
+      simDetailMeta.textContent = `${sc.routeUrl} · ${sc.stepsExecuted} steps · ${sc.durationMs}ms`;
+      setBadge(simDetailBadge, sc.status, sc.status === 'passed' ? 'ok' : sc.status === 'failed' ? 'err' : 'warn');
+      clearElement(simDetailBody);
+
+      const ul = makeEl('ul', 'simple-list');
+      for (const line of sc.logs) {
+        ul.appendChild(makeEl('li', '', line));
+      }
+      simDetailBody.appendChild(ul);
+    });
+
+    li.appendChild(btn);
+    simListEl.appendChild(li);
+  }
+}
+
+exportSimBtn.addEventListener('click', () => {
+  if (!currentSimReport) return;
+  const blob = new Blob([JSON.stringify(currentSimReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${currentSimReport.runId}-03-simulation-report.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+runSimBtn.addEventListener('click', async () => {
+  if (!currentManifest) return;
+  if (activeSimEventSource) {
+    activeSimEventSource.close();
+    activeSimEventSource = null;
+  }
+
+  const runId = currentManifest.runId;
+  runSimBtn.disabled = true;
+  exportSimBtn.disabled = true;
+  clearElement(simEventLogEl);
+  setBadge(simStatusBadge, 'Simulating…', 'running');
+  switchWorkspaceMode('sim');
+
+  try {
+    const res = await fetch(`/api/simulate/${encodeURIComponent(runId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enableAi: auditAiToggle.checked }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || 'Failed to start simulation');
+    }
+
+    appendLog(simEventLogEl, `Started simulation for ${runId}`);
+    const es = new EventSource(`/api/simulate/${encodeURIComponent(runId)}/events`);
+    activeSimEventSource = es;
+
+    es.addEventListener('route-sim-started', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(simEventLogEl, `Simulating ${msg.routeUrl}`);
+    });
+
+    es.addEventListener('scenario-finished', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(
+        simEventLogEl,
+        `[${msg.scenario.status}] ${msg.scenario.name} (${msg.scenario.issuesCount} issues)`
+      );
+    });
+
+    es.addEventListener('route-skipped', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(simEventLogEl, `Skipped ${msg.routeUrl}: ${msg.reason}`);
+    });
+
+    es.addEventListener('sim-finished', (ev) => {
+      const msg = JSON.parse(ev.data);
+      renderSimulationReport(msg.report);
+      setBadge(
+        simStatusBadge,
+        msg.status === 'complete' ? 'Sim Complete' : msg.status === 'partial' ? 'Sim Partial' : 'Sim Failed',
+        msg.status === 'complete' ? 'ok' : msg.status === 'partial' ? 'warn' : 'err'
+      );
+      runSimBtn.disabled = false;
+      appendLog(
+        simEventLogEl,
+        `Simulation finished (${msg.report.coverage.scenariosExecuted} scenarios, ${msg.report.summary.totalIssues} issues)`
+      );
+      es.close();
+      activeSimEventSource = null;
+    });
+
+    es.onerror = () => {
+      if (simStatusBadge.textContent === 'Simulating…') {
+        setBadge(simStatusBadge, 'Sim Disconnected', 'warn');
+        runSimBtn.disabled = false;
+      }
+      es.close();
+    };
+  } catch (err) {
+    setBadge(simStatusBadge, 'Sim Failed', 'err');
+    runSimBtn.disabled = false;
+    appendLog(simEventLogEl, `Simulation failed: ${err.message}`);
   }
 });

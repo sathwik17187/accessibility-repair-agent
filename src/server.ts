@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CrawlerAgent } from './agents/crawler.js';
 import { loadAuditReport, loadManifestForRun, runAudit } from './agents/auditor.js';
+import { loadSimulationReport, runSimulation } from './agents/simulator.js';
 import { CrawlConfigSchema, type CrawlEvent, type CrawlManifest } from './types/crawler.js';
 import {
   AuditConfigSchema,
@@ -12,6 +13,11 @@ import {
   type AuditEvent,
   type AuditFindingsReport,
 } from './types/auditor.js';
+import {
+  SimulationConfigSchema,
+  type SimulationEvent,
+  type SimulationReport,
+} from './types/simulator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -39,8 +45,19 @@ interface AuditRecord {
   error?: string;
 }
 
+interface SimRecord {
+  runId: string;
+  status: 'running' | 'complete' | 'partial' | 'failed';
+  startedAt: string;
+  events: SimulationEvent[];
+  listeners: Set<http.ServerResponse>;
+  report: SimulationReport | null;
+  error?: string;
+}
+
 const runs = new Map<string, RunRecord>();
 const audits = new Map<string, AuditRecord>();
+const simulations = new Map<string, SimRecord>();
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -366,6 +383,57 @@ function serveAuditFixtures(pathname: string, res: http.ServerResponse): boolean
     return sendHtml('<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Error</title></head><body><h1>500</h1></body></html>', 500);
   }
 
+  if (pathname === '/sim-fixtures/keyboard-trap') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sim Fixture — Keyboard Trap</title></head>
+<body>
+  <main>
+    <h1>Keyboard Trap Fixture</h1>
+    <button id="before-btn" type="button">Before</button>
+    <input id="trapped-input" type="text" placeholder="Trapped here" onkeydown="if(event.key==='Tab'){event.preventDefault();this.focus();}" />
+    <button id="after-btn" type="button">After</button>
+  </main>
+</body>
+</html>`);
+  }
+
+  if (pathname === '/sim-fixtures/broken-modal') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sim Fixture — Broken Modal</title></head>
+<body>
+  <main>
+    <h1>Broken Modal Fixture</h1>
+    <button id="open-broken-modal" type="button" aria-haspopup="dialog" onclick="document.getElementById('bad-dialog').setAttribute('open','true')">Open Broken Modal</button>
+    <dialog id="bad-dialog" aria-label="Broken Modal">
+      <p>Focus does not move here and Escape does not close this dialog.</p>
+    </dialog>
+  </main>
+</body>
+</html>`);
+  }
+
+  if (pathname === '/sim-fixtures/unannounced-form') {
+    return sendHtml(`<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sim Fixture — Unannounced Form</title>
+<style>.error { color: red; display: none; } .error.visible { display: block; }</style>
+</head>
+<body>
+  <main>
+    <h1>Unannounced Validation</h1>
+    <form id="custom-form" novalidate onsubmit="event.preventDefault(); document.getElementById('err-msg').classList.add('visible');">
+      <label for="user-email">Email</label>
+      <input id="user-email" name="email" type="email" required />
+      <div id="err-msg" class="error">Please enter a valid email.</div>
+      <button type="submit">Save</button>
+    </form>
+  </main>
+</body>
+</html>`);
+  }
+
   return false;
 }
 
@@ -677,6 +745,152 @@ export function createServer() {
         });
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load audit report' });
+      }
+      return;
+    }
+
+    // --- Simulator API ---
+    const simEventsMatch = pathname.match(/^\/api\/simulate\/(.+?)\/events$/);
+    if (req.method === 'GET' && simEventsMatch) {
+      const runId = decodeURIComponent(simEventsMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = simulations.get(runId);
+      if (!record) {
+        sendJson(res, 404, { error: `Simulation "${runId}" not found` });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      for (const pastEvent of record.events) {
+        res.write(`event: ${pastEvent.type}\ndata: ${JSON.stringify(pastEvent)}\n\n`);
+      }
+      if (record.status !== 'running') {
+        res.end();
+        return;
+      }
+      record.listeners.add(res);
+      req.on('close', () => {
+        record.listeners.delete(res);
+      });
+      return;
+    }
+
+    const simMatch = pathname.match(/^\/api\/simulate\/(.+)$/);
+    if (req.method === 'POST' && simMatch) {
+      const runId = decodeURIComponent(simMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const existing = simulations.get(runId);
+      if (existing && existing.status === 'running') {
+        sendJson(res, 409, { error: `A simulation is already running for run "${runId}".` });
+        return;
+      }
+      try {
+        await loadManifestForRun(RUNS_DIR, runId);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          sendJson(res, 404, { error: `Crawl manifest not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid crawl manifest' });
+        return;
+      }
+
+      let bodyConfig = {};
+      try {
+        const rawBody = await readBody(req);
+        if (rawBody.trim()) {
+          bodyConfig = SimulationConfigSchema.partial().parse(JSON.parse(rawBody));
+        }
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Invalid simulation configuration',
+        });
+        return;
+      }
+
+      const record: SimRecord = {
+        runId,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        events: [],
+        listeners: new Set(),
+        report: null,
+      };
+      simulations.set(runId, record);
+
+      void runSimulation(runId, {
+        runsDir: RUNS_DIR,
+        config: bodyConfig,
+        onEvent: (event) => {
+          record.events.push(event);
+          const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+          for (const listener of record.listeners) {
+            listener.write(payload);
+          }
+        },
+      })
+        .then((report) => {
+          record.status = report.status;
+          record.report = report;
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        })
+        .catch((err) => {
+          record.status = 'failed';
+          record.error = err instanceof Error ? err.message : String(err);
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        });
+
+      sendJson(res, 202, { runId, status: 'running' });
+      return;
+    }
+
+    if (req.method === 'GET' && simMatch) {
+      const runId = decodeURIComponent(simMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = simulations.get(runId);
+      if (record) {
+        sendJson(res, 200, {
+          runId: record.runId,
+          status: record.status,
+          startedAt: record.startedAt,
+          error: record.error ?? null,
+          report: record.report,
+        });
+        return;
+      }
+      try {
+        const report = await loadSimulationReport(RUNS_DIR, runId);
+        if (!report) {
+          sendJson(res, 404, { error: `Simulation report not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 200, {
+          runId,
+          status: report.status,
+          startedAt: report.startedAt,
+          error: null,
+          report,
+        });
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load simulation report' });
       }
       return;
     }

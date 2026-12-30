@@ -19,6 +19,7 @@
       <span id="run-status-badge" class="badge badge-idle">Idle</span>
       <button id="export-btn" class="btn btn-secondary" type="button" disabled>Export Crawl JSON</button>
       <button id="export-audit-btn" class="btn btn-secondary" type="button" disabled>Export Audit JSON</button>
+      <button id="export-sim-btn" class="btn btn-secondary" type="button" disabled>Export Sim JSON</button>
     </div>
   </header>
 
@@ -69,15 +70,19 @@
         </div>
       </form>
 
-      <div class="audit-bar" role="region" aria-label="Accessibility Audit Controls">
+      <div class="audit-bar" role="region" aria-label="Accessibility Audit and Simulation Controls">
         <div class="audit-bar-left">
           <label class="checkbox-label">
             <input id="audit-ai-toggle" type="checkbox" />
             <span>Explain with local AI (Ollama, optional)</span>
           </label>
           <span id="audit-status-badge" class="badge badge-idle">Audit Idle</span>
+          <span id="sim-status-badge" class="badge badge-idle">Sim Idle</span>
         </div>
-        <button id="run-audit-btn" class="btn btn-primary" type="button" disabled>Run Audit</button>
+        <div style="display: flex; gap: 0.5rem;">
+          <button id="run-audit-btn" class="btn btn-primary" type="button" disabled>Run Audit</button>
+          <button id="run-sim-btn" class="btn btn-secondary" type="button" disabled>Run Simulation</button>
+        </div>
       </div>
     </section>
 
@@ -111,6 +116,7 @@
     <div class="main-mode-tabs" role="tablist" aria-label="Workspace views">
       <button id="mode-tab-crawl" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="workspace-crawl">Crawl Explorer</button>
       <button id="mode-tab-audit" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-audit">Audit Findings (<span id="audit-tab-count">0</span>)</button>
+      <button id="mode-tab-sim" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-sim">User Simulation (<span id="sim-tab-count">0</span>)</button>
     </div>
 
     <section id="workspace-crawl" class="workspace" role="tabpanel" aria-labelledby="mode-tab-crawl">
@@ -332,6 +338,58 @@
                 </div>
               </div>
             </div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="workspace-sim" class="audit-workspace hidden" role="tabpanel" aria-labelledby="mode-tab-sim">
+      <div class="audit-summary-grid">
+        <div class="kpi card">
+          <span class="kpi-label">Scenarios Executed</span>
+          <strong id="sim-count-scenarios" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Passed</span>
+          <strong id="sim-count-passed" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Failed</span>
+          <strong id="sim-count-failed" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Interaction Issues</span>
+          <strong id="sim-count-issues" class="kpi-value">0</strong>
+        </div>
+      </div>
+
+      <div class="workspace">
+        <aside class="sidebar card" aria-label="Simulation Scenarios and Issues">
+          <div class="sidebar-header">
+            <h2>Scenarios &amp; Issues</h2>
+          </div>
+          <ul id="sim-list" class="route-list" aria-live="polite">
+            <li class="empty-state">Run a crawl and click <strong>Run Simulation</strong> to test keyboard navigation, forms, and modals.</li>
+          </ul>
+          <div class="log-section">
+            <h3>Simulation Stream</h3>
+            <ul id="sim-event-log" class="event-log" aria-live="polite"></ul>
+          </div>
+        </aside>
+
+        <section class="inspector card" aria-label="Simulation Detail">
+          <div id="sim-detail-empty" class="empty-state">
+            Select a scenario or interaction issue on the left to inspect step logs, evidence, and screenshots.
+          </div>
+          <div id="sim-detail-content" class="hidden">
+            <div class="inspector-header">
+              <div>
+                <h2 id="sim-detail-title">Scenario</h2>
+                <p id="sim-detail-meta" class="muted"></p>
+              </div>
+              <span id="sim-detail-badge" class="badge badge-neutral"></span>
+            </div>
+            <div id="sim-detail-body" class="meta-lists"></div>
           </div>
         </section>
       </div>

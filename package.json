@@ -10,6 +10,7 @@
     "start": "node dist/server.js",
     "crawl": "tsx src/cli.ts",
     "audit": "tsx src/cli.ts audit",
+    "simulate": "tsx src/cli.ts simulate",
     "test": "vitest run"
   },
   "dependencies": {

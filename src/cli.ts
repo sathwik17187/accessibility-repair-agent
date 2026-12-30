@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { CrawlerAgent } from './agents/crawler.js';
 import { runAudit } from './agents/auditor.js';
+import { runSimulation } from './agents/simulator.js';
 import { isValidRunId } from './types/auditor.js';
 
 async function runCrawlCommand(args: string[]) {
@@ -135,10 +136,90 @@ async function runAuditCommand(args: string[]) {
   );
 }
 
+async function runSimulateCommand(args: string[]) {
+  const runId = args[0];
+  if (!runId) {
+    console.error(
+      'Usage: npm run simulate -- <runId> [--ai] [--no-screenshots] [--max-tabs <n>] [--timeout <ms>] [--model <name>] [--host <url>]'
+    );
+    process.exit(1);
+  }
+
+  if (!isValidRunId(runId)) {
+    console.error(`Invalid run ID "${runId}".`);
+    process.exit(1);
+  }
+
+  let enableAi = process.env.SIM_AI_REVIEW === 'true';
+  let captureScreenshots = true;
+  let maxTabSteps: number | undefined;
+  let pageTimeoutMs: number | undefined;
+  let ollamaModel: string | undefined;
+  let ollamaHost: string | undefined;
+
+  for (let i = 1; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '--ai') {
+      enableAi = true;
+    } else if (flag === '--no-ai') {
+      enableAi = false;
+    } else if (flag === '--no-screenshots') {
+      captureScreenshots = false;
+    } else if (flag === '--max-tabs' && args[i + 1]) {
+      maxTabSteps = Number(args[++i]);
+    } else if (flag === '--timeout' && args[i + 1]) {
+      pageTimeoutMs = Number(args[++i]);
+    } else if (flag === '--model' && args[i + 1]) {
+      ollamaModel = args[++i];
+    } else if (flag === '--host' && args[i + 1]) {
+      ollamaHost = args[++i];
+    } else {
+      console.error(`Unknown flag: ${flag}`);
+      process.exit(1);
+    }
+  }
+
+  const report = await runSimulation(runId, {
+    config: {
+      enableAi,
+      captureScreenshots,
+      ...(maxTabSteps !== undefined ? { maxTabSteps } : {}),
+      ...(pageTimeoutMs !== undefined ? { pageTimeoutMs } : {}),
+      ...(ollamaModel !== undefined ? { ollamaModel } : {}),
+      ...(ollamaHost !== undefined ? { ollamaHost } : {}),
+    },
+    onEvent: (event) => {
+      if (event.type === 'sim-started') {
+        console.log(`[sim-started] runId=${event.runId} routes=${event.routesPlanned}`);
+      } else if (event.type === 'route-sim-started') {
+        console.log(`[route-sim-started] ${event.routeUrl}`);
+      } else if (event.type === 'scenario-finished') {
+        console.log(
+          `[scenario-${event.scenario.status}] ${event.scenario.name} (steps=${event.scenario.stepsExecuted}, issues=${event.scenario.issuesCount})`
+        );
+      } else if (event.type === 'route-skipped') {
+        console.warn(`[route-skipped] ${event.routeUrl}: ${event.reason}`);
+      } else if (event.type === 'sim-finished') {
+        console.log(`[sim-finished] status=${event.status}`);
+      }
+    },
+  });
+
+  const outPath = path.resolve('runs', runId, '03-simulation-report.json');
+  console.log(`\nSimulation finished with status: ${report.status}`);
+  console.log(
+    `Coverage: routes ${report.coverage.routesSimulated}/${report.coverage.routesPlanned}, scenarios=${report.coverage.scenariosExecuted} (failed=${report.coverage.scenariosFailed})`
+  );
+  console.log(`Issues found: ${report.summary.totalIssues}`);
+  console.log(`Report written to: ${outPath}`);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === 'audit') {
     await runAuditCommand(args.slice(1));
+  } else if (args[0] === 'simulate') {
+    await runSimulateCommand(args.slice(1));
   } else if (args[0] === 'crawl') {
     await runCrawlCommand(args.slice(1));
   } else {
