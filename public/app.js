@@ -5,13 +5,16 @@ const startBtn = document.getElementById('start-btn');
 const exportBtn = document.getElementById('export-btn');
 const exportAuditBtn = document.getElementById('export-audit-btn');
 const exportSimBtn = document.getElementById('export-sim-btn');
+const exportRcBtn = document.getElementById('export-rc-btn');
 const statusBadge = document.getElementById('run-status-badge');
 
 const runAuditBtn = document.getElementById('run-audit-btn');
 const runSimBtn = document.getElementById('run-sim-btn');
+const runRcBtn = document.getElementById('run-rc-btn');
 const auditAiToggle = document.getElementById('audit-ai-toggle');
 const auditStatusBadge = document.getElementById('audit-status-badge');
 const simStatusBadge = document.getElementById('sim-status-badge');
+const rcStatusBadge = document.getElementById('rc-status-badge');
 
 const kpiRoutes = document.getElementById('kpi-routes');
 const kpiForms = document.getElementById('kpi-forms');
@@ -33,11 +36,33 @@ const detailMeta = document.getElementById('detail-meta');
 const modeTabCrawl = document.getElementById('mode-tab-crawl');
 const modeTabAudit = document.getElementById('mode-tab-audit');
 const modeTabSim = document.getElementById('mode-tab-sim');
+const modeTabRc = document.getElementById('mode-tab-rc');
 const workspaceCrawl = document.getElementById('workspace-crawl');
 const workspaceAudit = document.getElementById('workspace-audit');
 const workspaceSim = document.getElementById('workspace-sim');
+const workspaceRc = document.getElementById('workspace-rc');
 const auditTabCount = document.getElementById('audit-tab-count');
 const simTabCount = document.getElementById('sim-tab-count');
+const rcTabCount = document.getElementById('rc-tab-count');
+
+const rcSrcDirInput = document.getElementById('rc-src-dir');
+const rcSeverityFilter = document.getElementById('rc-severity-filter');
+const rcCountGroups = document.getElementById('rc-count-groups');
+const rcCountAudit = document.getElementById('rc-count-audit');
+const rcCountSim = document.getElementById('rc-count-sim');
+const rcCountMatched = document.getElementById('rc-count-matched');
+const rcCountFiles = document.getElementById('rc-count-files');
+const rcReportStatus = document.getElementById('rc-report-status');
+const rcVisibleCount = document.getElementById('rc-visible-count');
+const rcListEl = document.getElementById('rc-list');
+const rcEventLogEl = document.getElementById('rc-event-log');
+const rcDetailEmpty = document.getElementById('rc-detail-empty');
+const rcDetailContent = document.getElementById('rc-detail-content');
+const rcDetailTitle = document.getElementById('rc-detail-title');
+const rcDetailMeta = document.getElementById('rc-detail-meta');
+const rcDetailSeverity = document.getElementById('rc-detail-severity');
+const rcDetailConfidence = document.getElementById('rc-detail-confidence');
+const rcDetailBody = document.getElementById('rc-detail-body');
 
 const simCountScenarios = document.getElementById('sim-count-scenarios');
 const simCountPassed = document.getElementById('sim-count-passed');
@@ -93,11 +118,14 @@ let currentPaths = [];
 let currentManifest = null;
 let currentAuditReport = null;
 let currentSimReport = null;
+let currentRcReport = null;
 let selectedUrl = null;
 let selectedFindingId = null;
+let selectedRcGroupId = null;
 let activeEventSource = null;
 let activeAuditEventSource = null;
 let activeSimEventSource = null;
+let activeRcEventSource = null;
 
 function setBadge(el, text, variant) {
   el.textContent = text;
@@ -135,6 +163,7 @@ function switchWorkspaceMode(mode) {
   const isCrawl = mode === 'crawl';
   const isAudit = mode === 'audit';
   const isSim = mode === 'sim';
+  const isRc = mode === 'rc';
 
   modeTabCrawl.classList.toggle('active', isCrawl);
   modeTabCrawl.setAttribute('aria-selected', String(isCrawl));
@@ -147,6 +176,10 @@ function switchWorkspaceMode(mode) {
   modeTabSim.classList.toggle('active', isSim);
   modeTabSim.setAttribute('aria-selected', String(isSim));
   workspaceSim.classList.toggle('hidden', !isSim);
+
+  modeTabRc.classList.toggle('active', isRc);
+  modeTabRc.setAttribute('aria-selected', String(isRc));
+  workspaceRc.classList.toggle('hidden', !isRc);
 }
 
 function setupKeyboardTablist(tablistSelector, onSelect) {
@@ -615,10 +648,12 @@ setupKeyboardTablist('#inspector-content .tabs', activateDetailTab);
 modeTabCrawl.addEventListener('click', () => switchWorkspaceMode('crawl'));
 modeTabAudit.addEventListener('click', () => switchWorkspaceMode('audit'));
 modeTabSim.addEventListener('click', () => switchWorkspaceMode('sim'));
+modeTabRc.addEventListener('click', () => switchWorkspaceMode('rc'));
 setupKeyboardTablist('.main-mode-tabs', (tab) => {
   if (tab === modeTabCrawl) switchWorkspaceMode('crawl');
   else if (tab === modeTabAudit) switchWorkspaceMode('audit');
-  else switchWorkspaceMode('sim');
+  else if (tab === modeTabSim) switchWorkspaceMode('sim');
+  else switchWorkspaceMode('rc');
 });
 
 document.addEventListener('keydown', (ev) => {
@@ -721,6 +756,7 @@ runAuditBtn.addEventListener('click', async () => {
       const variant = msg.status === 'complete' ? 'ok' : msg.status === 'partial' ? 'warn' : 'err';
       setBadge(auditStatusBadge, `Audit ${msg.status}`, variant);
       runAuditBtn.disabled = false;
+      runRcBtn.disabled = false;
       appendLog(auditEventLogEl, `Audit finished (${msg.status})`);
       es.close();
       activeAuditEventSource = null;
@@ -754,23 +790,33 @@ form.addEventListener('submit', async (e) => {
     activeSimEventSource.close();
     activeSimEventSource = null;
   }
+  if (activeRcEventSource) {
+    activeRcEventSource.close();
+    activeRcEventSource = null;
+  }
 
   currentRoutes = [];
   currentPaths = [];
   currentManifest = null;
   currentAuditReport = null;
   currentSimReport = null;
+  currentRcReport = null;
   selectedUrl = null;
   selectedFindingId = null;
+  selectedRcGroupId = null;
   exportBtn.disabled = true;
   exportAuditBtn.disabled = true;
   exportSimBtn.disabled = true;
+  exportRcBtn.disabled = true;
   runAuditBtn.disabled = true;
   runSimBtn.disabled = true;
+  runRcBtn.disabled = true;
   setBadge(auditStatusBadge, 'Audit Idle', 'idle');
   setBadge(simStatusBadge, 'Sim Idle', 'idle');
+  setBadge(rcStatusBadge, 'RC Idle', 'idle');
   auditTabCount.textContent = '0';
   simTabCount.textContent = '0';
+  rcTabCount.textContent = '0';
   clearElement(eventLogEl);
   inspectorContent.classList.add('hidden');
   inspectorEmpty.classList.remove('hidden');
@@ -1028,6 +1074,7 @@ runSimBtn.addEventListener('click', async () => {
         msg.status === 'complete' ? 'ok' : msg.status === 'partial' ? 'warn' : 'err'
       );
       runSimBtn.disabled = false;
+      runRcBtn.disabled = false;
       appendLog(
         simEventLogEl,
         `Simulation finished (${msg.report.coverage.scenariosExecuted} scenarios, ${msg.report.summary.totalIssues} issues)`
@@ -1047,5 +1094,212 @@ runSimBtn.addEventListener('click', async () => {
     setBadge(simStatusBadge, 'Sim Failed', 'err');
     runSimBtn.disabled = false;
     appendLog(simEventLogEl, `Simulation failed: ${err.message}`);
+  }
+});
+
+// --- Root-Cause Agent UI ---
+function renderRootCauseGroupList() {
+  if (!currentRcReport) return;
+  const sev = rcSeverityFilter.value;
+  const items = currentRcReport.groups.filter((g) => !sev || g.severity === sev);
+  rcVisibleCount.textContent = String(items.length);
+  clearElement(rcListEl);
+
+  if (items.length === 0) {
+    rcListEl.appendChild(makeEl('li', 'empty-state', 'No root-cause groups match the filter.'));
+    rcDetailContent.classList.add('hidden');
+    rcDetailEmpty.classList.remove('hidden');
+    return;
+  }
+
+  for (const g of items) {
+    const li = document.createElement('li');
+    const btn = makeEl('button', `route-item ${g.id === selectedRcGroupId ? 'active' : ''}`);
+    btn.type = 'button';
+
+    const top = makeEl('div', 'route-item-top');
+    top.appendChild(makeEl('span', '', g.title));
+    top.appendChild(makeEl('span', `badge badge-${severityBadgeVariant(g.severity)}`, g.severity));
+
+    const totalLinked = g.linkedAuditFindingIds.length + g.linkedSimulationIssueIds.length;
+    const sub = makeEl(
+      'div',
+      'route-item-sub',
+      `${g.category} · ${totalLinked} linked · ${g.affectedRoutes.length} route(s) · ${g.suspectedFiles.length} file match(es)`
+    );
+    btn.append(top, sub);
+    btn.addEventListener('click', () => {
+      selectedRcGroupId = g.id;
+      renderRootCauseGroupList();
+      renderRootCauseDetail(g);
+    });
+    li.appendChild(btn);
+    rcListEl.appendChild(li);
+  }
+
+  const active = items.find((g) => g.id === selectedRcGroupId) || items[0];
+  if (active) {
+    selectedRcGroupId = active.id;
+    renderRootCauseDetail(active);
+  }
+}
+
+function renderRootCauseDetail(g) {
+  rcDetailEmpty.classList.add('hidden');
+  rcDetailContent.classList.remove('hidden');
+
+  rcDetailTitle.textContent = g.title;
+  rcDetailMeta.textContent = `${g.id} · ${g.category} · pattern: ${g.normalizedPattern}`;
+  setBadge(rcDetailSeverity, g.severity, severityBadgeVariant(g.severity));
+  setBadge(rcDetailConfidence, `confidence: ${g.confidence}`, 'info');
+  clearElement(rcDetailBody);
+
+  const routesSec = document.createElement('div');
+  routesSec.appendChild(makeEl('h3', '', `Affected Routes (${g.affectedRoutes.length})`));
+  const routesUl = makeEl('ul', 'simple-list');
+  for (const r of g.affectedRoutes) routesUl.appendChild(makeEl('li', '', r));
+  routesSec.appendChild(routesUl);
+
+  const stratSec = document.createElement('div');
+  stratSec.appendChild(makeEl('h3', '', 'Remediation Strategy'));
+  stratSec.appendChild(makeEl('p', '', g.remediationStrategy));
+
+  const linksSec = document.createElement('div');
+  linksSec.appendChild(makeEl('h3', '', 'Linked Findings & Issues'));
+  linksSec.appendChild(
+    makeEl(
+      'p',
+      'muted',
+      `Audit findings (${g.linkedAuditFindingIds.length}): ${g.linkedAuditFindingIds.join(', ') || 'none'}`
+    )
+  );
+  linksSec.appendChild(
+    makeEl(
+      'p',
+      'muted',
+      `Simulation issues (${g.linkedSimulationIssueIds.length}): ${g.linkedSimulationIssueIds.join(', ') || 'none'}`
+    )
+  );
+
+  const filesSec = document.createElement('div');
+  filesSec.appendChild(makeEl('h3', '', `Suspected Source Files (${g.suspectedFiles.length})`));
+  if (g.suspectedFiles.length === 0) {
+    filesSec.appendChild(makeEl('p', 'muted', 'No source file match found (provide a Target Source Directory to map selectors to code).'));
+  } else {
+    for (const sf of g.suspectedFiles) {
+      const card = makeEl('div', 'subcard');
+      card.appendChild(
+        makeEl('div', '', `${sf.filePath}:${sf.lineStart} (matched ${sf.matchKind} "${sf.matchedToken}", score ${sf.score})`)
+      );
+      card.appendChild(makeEl('pre', 'code-block', sf.snippet));
+      filesSec.appendChild(card);
+    }
+  }
+
+  rcDetailBody.append(routesSec, stratSec, linksSec, filesSec);
+
+  if (g.aiSummary) {
+    const aiBox = makeEl('div', 'ai-box');
+    aiBox.appendChild(makeEl('strong', '', 'AI Summary: '));
+    aiBox.appendChild(makeEl('span', '', g.aiSummary));
+    rcDetailBody.appendChild(aiBox);
+  }
+}
+
+function renderRootCauseReport(report) {
+  currentRcReport = report;
+  rcTabCount.textContent = String(report.summary.totalGroups);
+  rcCountGroups.textContent = String(report.summary.totalGroups);
+  rcCountAudit.textContent = String(report.summary.totalAuditFindingsLinked);
+  rcCountSim.textContent = String(report.summary.totalSimulationIssuesLinked);
+  rcCountMatched.textContent = String(report.summary.groupsWithSourceMatch);
+  rcCountFiles.textContent = String(report.inputs.filesIndexed);
+  rcReportStatus.textContent = report.status;
+  exportRcBtn.disabled = false;
+  renderRootCauseGroupList();
+}
+
+rcSeverityFilter.addEventListener('change', renderRootCauseGroupList);
+
+exportRcBtn.addEventListener('click', () => {
+  if (!currentRcReport) return;
+  const blob = new Blob([JSON.stringify(currentRcReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${currentRcReport.runId}-04-root-causes.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+runRcBtn.addEventListener('click', async () => {
+  if (!currentManifest) return;
+  if (activeRcEventSource) {
+    activeRcEventSource.close();
+    activeRcEventSource = null;
+  }
+
+  const runId = currentManifest.runId;
+  runRcBtn.disabled = true;
+  exportRcBtn.disabled = true;
+  selectedRcGroupId = null;
+  clearElement(rcEventLogEl);
+  setBadge(rcStatusBadge, 'Clustering…', 'running');
+  switchWorkspaceMode('rc');
+
+  const body = { enableAi: auditAiToggle.checked };
+  const srcDir = rcSrcDirInput.value.trim();
+  if (srcDir) body.targetSrcDir = srcDir;
+
+  try {
+    const res = await fetch(`/api/root-cause/${encodeURIComponent(runId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || `Root-cause analysis failed (HTTP ${res.status})`);
+    }
+
+    appendLog(rcEventLogEl, `Started root-cause analysis for ${runId}`);
+    const es = new EventSource(`/api/root-cause/${encodeURIComponent(runId)}/events`);
+    activeRcEventSource = es;
+
+    es.addEventListener('rc-indexed', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(rcEventLogEl, `Indexed ${msg.filesIndexed} source file(s)`);
+    });
+
+    es.addEventListener('rc-clustered', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(rcEventLogEl, `Clustered into ${msg.groupsCount} root-cause group(s)`);
+    });
+
+    es.addEventListener('rc-finished', (ev) => {
+      const msg = JSON.parse(ev.data);
+      renderRootCauseReport(msg.report);
+      setBadge(
+        rcStatusBadge,
+        msg.status === 'complete' ? 'RC Complete' : msg.status === 'partial' ? 'RC Partial' : 'RC Failed',
+        msg.status === 'complete' ? 'ok' : msg.status === 'partial' ? 'warn' : 'err'
+      );
+      runRcBtn.disabled = false;
+      appendLog(rcEventLogEl, `Finished (${msg.report.summary.totalGroups} groups)`);
+      es.close();
+      activeRcEventSource = null;
+    });
+
+    es.onerror = () => {
+      if (rcStatusBadge.textContent === 'Clustering…') {
+        setBadge(rcStatusBadge, 'RC Disconnected', 'warn');
+        runRcBtn.disabled = false;
+      }
+      es.close();
+    };
+  } catch (err) {
+    setBadge(rcStatusBadge, 'RC Failed', 'err');
+    runRcBtn.disabled = false;
+    appendLog(rcEventLogEl, `Failed: ${err.message}`);
   }
 });

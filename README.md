@@ -11,8 +11,9 @@ Build an end-to-end, 6-agent pipeline in **Node.js + TypeScript** that explores 
 
 - [x] **3. User-Simulation Agent** — Implemented in `src/agents/simulator.ts`, `src/types/simulator.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with keyboard navigation (`Tab`/`Shift+Tab` trap & focus-visibility checks), form completion & unannounced-validation checks, modal focus-entry/`Escape`/focus-return checks, optional local Ollama observation summaries, `/sim-fixtures/*` test targets, and Vitest integration tests (`tests/simulator.test.ts`).
 
+- [x] **4. Root-Cause Agent** — Implemented in `src/agents/rootCause.ts`, `src/utils/sourceIndex.ts`, `src/types/rootCause.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with deterministic cross-route deduplication, cross-agent Auditor + Simulator merging (e.g. `custom-focus-visible` + `focus-invisible`, modal focus issues, missing labels), target source-code indexing (`.html`, `.jsx`, `.tsx`, `.css`, `.js`, `.ts`, etc. with line numbers and confidence), optional local Ollama `aiSummary` refinement (atomic save first, offline fallback), CLI (`npm run root-cause -- <runId> [targetSrcDir]`), HTTP/SSE API (`/api/root-cause/:runId`), Root Causes dashboard tab, and Vitest tests (`tests/rootCause.test.ts`).
+
 ### What Has To Be Done Next
-- [ ] **4. Root-Cause Agent** (clusters `02-audit-findings.json` + `03-simulation-report.json` by component & source location).
 - [ ] **5. Execution Harness, Telemetry & Observatory Agent** (`events.jsonl`, stage spans, failure diagnosis).
 - [ ] **6. Repair Agent** (bounded source-code patches via local Ollama + build check).
 - [ ] **7. Evaluator Agent** (before/after re-auditing, regression checks, final report).
@@ -20,20 +21,18 @@ Build an end-to-end, 6-agent pipeline in **Node.js + TypeScript** that explores 
 
 *(Note: `src/llm/ollamaClient.ts` for local Ollama `http://127.0.0.1:11434` with structured JSON output and offline fallback is already implemented and shared across upcoming agents.)*
 
-### How to Build the Next Agent (4. Root-Cause Agent)
-1. **Define output contracts (`src/types/rootCause.ts`)**:
-   - Create `zod` schemas for `RootCauseGroup` (`id`, `title`, `category`, `severity`, `affectedRoutes`, `linkedAuditFindingIds`, `linkedSimulationIssueIds`, `suspectedFiles`, `remediationStrategy`, `confidence`) and `RootCauseReport` (`04-root-causes.json`).
-2. **Build a lightweight source-code indexer (`src/utils/sourceIndex.ts`)**:
-   - Scan a target web app directory (`.html`, `.jsx`, `.tsx`, `.css`, `.js`, `.ts`) for IDs, class names, `data-testid`s, and component names matching selectors from `02-audit-findings.json` and `03-simulation-report.json`.
-3. **Implement the Root-Cause Agent (`src/agents/rootCause.ts`)**:
-   - Read `runs/<runId>/02-audit-findings.json` and `runs/<runId>/03-simulation-report.json`.
-   - Deterministically cluster repeated findings across routes (e.g. same `ruleId` + normalized selector/component pattern) and merge overlapping Auditor + Simulator issues (e.g., `custom-focus-visible` + `focus-invisible` on the same element).
-   - Optionally use `OllamaClient` (`src/llm/ollamaClient.ts`) to refine component grouping and remediation strategy, with deterministic fallback when Ollama is offline.
-4. **Wire into CLI, Backend & Dashboard**:
-   - Add `npm run root-cause -- <runId> <targetSrcDir>` in `src/cli.ts` and `package.json`.
-   - Add `POST /api/root-cause/:runId` and `GET /api/root-cause/:runId` in `src/server.ts`, plus a **Root Causes** tab in `public/`.
-5. **Verify (`tests/rootCause.test.ts`)**:
-   - Feed sample `02-audit-findings.json` and `03-simulation-report.json` fixtures and verify deduplication, cross-agent merging, and valid `04-root-causes.json` output.
+### How to Build the Next Agent (5. Execution Harness, Telemetry & Observatory Agent)
+1. **Define telemetry & observatory contracts (`src/types/telemetry.ts`)**:
+   - Create `zod` schemas for `TelemetryEvent` (timestamp, `runId`, `stage`, `eventType`, `durationMs`, `status`, `error`), `StageSpan`, and `ObservatoryReport` (`07-observatory-report.json` + `diagnosis.md`).
+2. **Build telemetry logger & execution harness (`src/harness/telemetry.ts`, `src/harness/runner.ts`)**:
+   - Append structured JSON lines to `runs/<runId>/telemetry/events.jsonl` and write `traces.json`.
+   - Wrap agent stages with configurable timeouts, retry policies, and strict `zod` input/output validation gates.
+3. **Implement the Observatory Agent (`src/agents/observatory.ts`)**:
+   - Inspect `events.jsonl`, stage outputs, and error payloads to classify failures (e.g. target server unreachable, Ollama invalid JSON/offline, selector drift, unbuildable patch) and suggest concrete recovery steps.
+4. **Wire into CLI & Orchestrator (`src/harness/orchestrator.ts`, `src/cli.ts`)**:
+   - Add `npm run observe -- <runId>` and wire full-stage orchestration (`crawl → audit + simulate → root-cause`) with automatic Observatory invocation on failure.
+5. **Verify (`tests/harness.test.ts`)**:
+   - Test timeout/retry handling, valid `events.jsonl` emission, and Observatory diagnosis on synthetic failed runs.
 
 ---
 
@@ -316,3 +315,25 @@ You can also crawl and simulate these dedicated fixture URLs to see Agent 3 catc
 - `http://127.0.0.1:4173/sim-fixtures/keyboard-trap` — detects `keyboard-trap`
 - `http://127.0.0.1:4173/sim-fixtures/broken-modal` — detects `modal-focus-not-entered` and `modal-escape-failed`
 - `http://127.0.0.1:4173/sim-fixtures/unannounced-form` — detects `form-validation-unannounced`
+
+---
+
+## How to Run & Test (Root-Cause Agent)
+
+### 1. Run via CLI
+After running an audit (`02-audit-findings.json`) and/or simulation (`03-simulation-report.json`):
+```bash
+npm run root-cause -- <runId> [targetSrcDir]
+```
+Optional flags:
+- `--ai` — Add concise local Ollama `aiSummary` descriptions (off by default; deterministic report is saved first).
+- `--host <url>` / `--model <name>` / `--max-ai <n>` — Override Ollama settings.
+
+### 2. Run via Dashboard & HTTP API
+Start the server with `npm run dev` and open `http://127.0.0.1:4173`:
+- Run an audit and/or simulation, optionally enter a **Target Source Directory** in the **Root Causes** tab, then click **Run Root Cause**.
+- Click **Export Root Causes JSON** to download `04-root-causes.json` (also saved atomically to `runs/<runId>/04-root-causes.json`).
+- API endpoints:
+  - `POST /api/root-cause/:runId` (`202` started, `400` invalid ID/config, `404` missing audit & sim reports, `409` already running)
+  - `GET /api/root-cause/:runId` (status and `RootCauseReport`)
+  - `GET /api/root-cause/:runId/events` (SSE stream: `rc-started`, `rc-indexed`, `rc-clustered`, `rc-finished`)

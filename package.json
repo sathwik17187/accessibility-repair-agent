@@ -11,6 +11,7 @@
     "crawl": "tsx src/cli.ts",
     "audit": "tsx src/cli.ts audit",
     "simulate": "tsx src/cli.ts simulate",
+    "root-cause": "tsx src/cli.ts root-cause",
     "test": "vitest run"
   },
   "dependencies": {

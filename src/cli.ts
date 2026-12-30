@@ -3,6 +3,7 @@ import path from 'node:path';
 import { CrawlerAgent } from './agents/crawler.js';
 import { runAudit } from './agents/auditor.js';
 import { runSimulation } from './agents/simulator.js';
+import { runRootCauseAnalysis } from './agents/rootCause.js';
 import { isValidRunId } from './types/auditor.js';
 
 async function runCrawlCommand(args: string[]) {
@@ -214,12 +215,85 @@ async function runSimulateCommand(args: string[]) {
   console.log(`Report written to: ${outPath}`);
 }
 
+async function runRootCauseCommand(args: string[]) {
+  const runId = args[0];
+  if (!runId) {
+    console.error(
+      'Usage: npm run root-cause -- <runId> [targetSrcDir] [--ai] [--host <url>] [--model <name>] [--max-ai <n>]'
+    );
+    process.exit(1);
+  }
+
+  if (!isValidRunId(runId)) {
+    console.error(`Invalid run ID "${runId}".`);
+    process.exit(1);
+  }
+
+  let targetSrcDir: string | undefined;
+  let enableAi = process.env.RC_AI_REVIEW === 'true';
+  let ollamaHost: string | undefined;
+  let ollamaModel: string | undefined;
+  let aiMaxGroups: number | undefined;
+
+  for (let i = 1; i < args.length; i++) {
+    const token = args[i];
+    if (token === '--ai') {
+      enableAi = true;
+    } else if (token === '--no-ai') {
+      enableAi = false;
+    } else if (token === '--host' && args[i + 1]) {
+      ollamaHost = args[++i];
+    } else if (token === '--model' && args[i + 1]) {
+      ollamaModel = args[++i];
+    } else if (token === '--max-ai' && args[i + 1]) {
+      aiMaxGroups = Number(args[++i]);
+    } else if (!token.startsWith('--') && !targetSrcDir) {
+      targetSrcDir = token;
+    } else {
+      console.error(`Unknown argument: ${token}`);
+      process.exit(1);
+    }
+  }
+
+  const report = await runRootCauseAnalysis(runId, {
+    config: {
+      enableAi,
+      ...(targetSrcDir ? { targetSrcDir } : {}),
+      ...(ollamaHost ? { ollamaHost } : {}),
+      ...(ollamaModel ? { ollamaModel } : {}),
+      ...(aiMaxGroups !== undefined ? { aiMaxGroups } : {}),
+    },
+    onEvent: (event) => {
+      if (event.type === 'rc-started') {
+        console.log(`[rc-started] runId=${event.runId}`);
+      } else if (event.type === 'rc-indexed') {
+        console.log(
+          `[rc-indexed] files=${event.filesIndexed}${event.sourceDir ? ` dir=${event.sourceDir}` : ' (no source dir)'}`
+        );
+      } else if (event.type === 'rc-clustered') {
+        console.log(`[rc-clustered] groups=${event.groupsCount}`);
+      } else if (event.type === 'rc-finished') {
+        console.log(`[rc-finished] status=${event.status}`);
+      }
+    },
+  });
+
+  const outPath = path.resolve('runs', runId, '04-root-causes.json');
+  console.log(`\nRoot-cause analysis finished with status: ${report.status}`);
+  console.log(
+    `Groups: ${report.summary.totalGroups} (audit linked=${report.summary.totalAuditFindingsLinked}, sim linked=${report.summary.totalSimulationIssuesLinked}, source matched=${report.summary.groupsWithSourceMatch})`
+  );
+  console.log(`Report written to: ${outPath}`);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === 'audit') {
     await runAuditCommand(args.slice(1));
   } else if (args[0] === 'simulate') {
     await runSimulateCommand(args.slice(1));
+  } else if (args[0] === 'root-cause') {
+    await runRootCauseCommand(args.slice(1));
   } else if (args[0] === 'crawl') {
     await runCrawlCommand(args.slice(1));
   } else {

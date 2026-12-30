@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { CrawlerAgent } from './agents/crawler.js';
 import { loadAuditReport, loadManifestForRun, runAudit } from './agents/auditor.js';
 import { loadSimulationReport, runSimulation } from './agents/simulator.js';
+import { loadRootCauseReport, runRootCauseAnalysis } from './agents/rootCause.js';
 import { CrawlConfigSchema, type CrawlEvent, type CrawlManifest } from './types/crawler.js';
 import {
   AuditConfigSchema,
@@ -18,6 +19,11 @@ import {
   type SimulationEvent,
   type SimulationReport,
 } from './types/simulator.js';
+import {
+  RootCauseConfigSchema,
+  type RootCauseEvent,
+  type RootCauseReport,
+} from './types/rootCause.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -55,9 +61,20 @@ interface SimRecord {
   error?: string;
 }
 
+interface RootCauseRecord {
+  runId: string;
+  status: 'running' | 'complete' | 'partial' | 'failed';
+  startedAt: string;
+  events: RootCauseEvent[];
+  listeners: Set<http.ServerResponse>;
+  report: RootCauseReport | null;
+  error?: string;
+}
+
 const runs = new Map<string, RunRecord>();
 const audits = new Map<string, AuditRecord>();
 const simulations = new Map<string, SimRecord>();
+const rootCauses = new Map<string, RootCauseRecord>();
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -891,6 +908,153 @@ export function createServer() {
         });
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load simulation report' });
+      }
+      return;
+    }
+
+    // --- Root-Cause API ---
+    const rcEventsMatch = pathname.match(/^\/api\/root-cause\/(.+?)\/events$/);
+    if (req.method === 'GET' && rcEventsMatch) {
+      const runId = decodeURIComponent(rcEventsMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = rootCauses.get(runId);
+      if (!record) {
+        sendJson(res, 404, { error: `Root-cause analysis "${runId}" not found` });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      for (const pastEvent of record.events) {
+        res.write(`event: ${pastEvent.type}\ndata: ${JSON.stringify(pastEvent)}\n\n`);
+      }
+      if (record.status !== 'running') {
+        res.end();
+        return;
+      }
+      record.listeners.add(res);
+      req.on('close', () => {
+        record.listeners.delete(res);
+      });
+      return;
+    }
+
+    const rcMatch = pathname.match(/^\/api\/root-cause\/(.+)$/);
+    if (req.method === 'POST' && rcMatch) {
+      const runId = decodeURIComponent(rcMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const existing = rootCauses.get(runId);
+      if (existing && existing.status === 'running') {
+        sendJson(res, 409, { error: `A root-cause analysis is already running for run "${runId}".` });
+        return;
+      }
+
+      const [hasAudit, hasSim] = await Promise.all([
+        loadAuditReport(RUNS_DIR, runId).catch(() => null),
+        loadSimulationReport(RUNS_DIR, runId).catch(() => null),
+      ]);
+      if (!hasAudit && !hasSim) {
+        sendJson(res, 404, {
+          error: `Neither audit nor simulation report found for run "${runId}". Run an audit or simulation first.`,
+        });
+        return;
+      }
+
+      let bodyConfig = {};
+      try {
+        const rawBody = await readBody(req);
+        if (rawBody.trim()) {
+          bodyConfig = RootCauseConfigSchema.partial().parse(JSON.parse(rawBody));
+        }
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Invalid root-cause configuration',
+        });
+        return;
+      }
+
+      const record: RootCauseRecord = {
+        runId,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        events: [],
+        listeners: new Set(),
+        report: null,
+      };
+      rootCauses.set(runId, record);
+
+      void runRootCauseAnalysis(runId, {
+        runsDir: RUNS_DIR,
+        config: bodyConfig,
+        onEvent: (event) => {
+          record.events.push(event);
+          const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+          for (const listener of record.listeners) {
+            listener.write(payload);
+          }
+        },
+      })
+        .then((report) => {
+          record.status = report.status;
+          record.report = report;
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        })
+        .catch((err) => {
+          record.status = 'failed';
+          record.error = err instanceof Error ? err.message : String(err);
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        });
+
+      sendJson(res, 202, { runId, status: 'running' });
+      return;
+    }
+
+    if (req.method === 'GET' && rcMatch) {
+      const runId = decodeURIComponent(rcMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = rootCauses.get(runId);
+      if (record) {
+        sendJson(res, 200, {
+          runId: record.runId,
+          status: record.status,
+          startedAt: record.startedAt,
+          error: record.error ?? null,
+          report: record.report,
+        });
+        return;
+      }
+      try {
+        const report = await loadRootCauseReport(RUNS_DIR, runId);
+        if (!report) {
+          sendJson(res, 404, { error: `Root-cause report not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 200, {
+          runId,
+          status: report.status,
+          startedAt: report.startedAt,
+          error: null,
+          report,
+        });
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load root-cause report' });
       }
       return;
     }

@@ -20,6 +20,7 @@
       <button id="export-btn" class="btn btn-secondary" type="button" disabled>Export Crawl JSON</button>
       <button id="export-audit-btn" class="btn btn-secondary" type="button" disabled>Export Audit JSON</button>
       <button id="export-sim-btn" class="btn btn-secondary" type="button" disabled>Export Sim JSON</button>
+      <button id="export-rc-btn" class="btn btn-secondary" type="button" disabled>Export Root Causes JSON</button>
     </div>
   </header>
 
@@ -78,10 +79,12 @@
           </label>
           <span id="audit-status-badge" class="badge badge-idle">Audit Idle</span>
           <span id="sim-status-badge" class="badge badge-idle">Sim Idle</span>
+          <span id="rc-status-badge" class="badge badge-idle">RC Idle</span>
         </div>
-        <div style="display: flex; gap: 0.5rem;">
+        <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
           <button id="run-audit-btn" class="btn btn-primary" type="button" disabled>Run Audit</button>
           <button id="run-sim-btn" class="btn btn-secondary" type="button" disabled>Run Simulation</button>
+          <button id="run-rc-btn" class="btn btn-secondary" type="button" disabled>Run Root Cause</button>
         </div>
       </div>
     </section>
@@ -117,6 +120,7 @@
       <button id="mode-tab-crawl" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="workspace-crawl">Crawl Explorer</button>
       <button id="mode-tab-audit" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-audit">Audit Findings (<span id="audit-tab-count">0</span>)</button>
       <button id="mode-tab-sim" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-sim">User Simulation (<span id="sim-tab-count">0</span>)</button>
+      <button id="mode-tab-rc" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-rc">Root Causes (<span id="rc-tab-count">0</span>)</button>
     </div>
 
     <section id="workspace-crawl" class="workspace" role="tabpanel" aria-labelledby="mode-tab-crawl">
@@ -390,6 +394,86 @@
               <span id="sim-detail-badge" class="badge badge-neutral"></span>
             </div>
             <div id="sim-detail-body" class="meta-lists"></div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="workspace-rc" class="audit-workspace hidden" role="tabpanel" aria-labelledby="mode-tab-rc">
+      <div class="card filter-bar" role="region" aria-label="Root-Cause Source Mapping Settings">
+        <div class="field" style="grid-column: span 3;">
+          <label for="rc-src-dir">Target Source Directory (optional, for file/line mapping)</label>
+          <input id="rc-src-dir" type="text" placeholder="e.g. ./examples/demo-app/src" />
+        </div>
+        <div class="field">
+          <label for="rc-severity-filter">Severity Filter</label>
+          <select id="rc-severity-filter">
+            <option value="">All severities</option>
+            <option value="critical">Critical</option>
+            <option value="serious">Serious</option>
+            <option value="moderate">Moderate</option>
+            <option value="minor">Minor</option>
+          </select>
+        </div>
+      </div>
+
+      <section class="audit-kpi-grid" aria-label="Root-Cause Summary Counts">
+        <div class="kpi card">
+          <span class="kpi-label">Root-Cause Groups</span>
+          <strong id="rc-count-groups" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Audit Findings Linked</span>
+          <strong id="rc-count-audit" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Sim Issues Linked</span>
+          <strong id="rc-count-sim" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Source-Matched</span>
+          <strong id="rc-count-matched" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Files Indexed</span>
+          <strong id="rc-count-files" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Status</span>
+          <strong id="rc-report-status" class="kpi-value">—</strong>
+        </div>
+      </section>
+
+      <div class="workspace">
+        <aside class="sidebar card" aria-label="Root-Cause Groups List">
+          <div class="sidebar-header">
+            <h2>Root-Cause Groups (<span id="rc-visible-count">0</span>)</h2>
+          </div>
+          <ul id="rc-list" class="route-list" aria-live="polite">
+            <li class="empty-state">Run an audit and/or simulation, then click <strong>Run Root Cause</strong> to cluster defects.</li>
+          </ul>
+          <div class="log-section">
+            <h3>Root-Cause Stream</h3>
+            <ul id="rc-event-log" class="event-log" aria-live="polite"></ul>
+          </div>
+        </aside>
+
+        <section class="inspector card" aria-label="Root-Cause Group Detail">
+          <div id="rc-detail-empty" class="empty-state">
+            Select a root-cause group on the left to inspect affected routes, linked findings, suspected source files, and remediation strategy.
+          </div>
+          <div id="rc-detail-content" class="hidden">
+            <div class="inspector-header">
+              <div>
+                <h2 id="rc-detail-title">Group</h2>
+                <p id="rc-detail-meta" class="muted"></p>
+              </div>
+              <div class="detail-badges">
+                <span id="rc-detail-severity" class="badge"></span>
+                <span id="rc-detail-confidence" class="badge badge-info"></span>
+              </div>
+            </div>
+            <div id="rc-detail-body" class="meta-lists"></div>
           </div>
         </section>
       </div>
