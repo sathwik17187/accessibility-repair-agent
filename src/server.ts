@@ -6,6 +6,10 @@ import { CrawlerAgent } from './agents/crawler.js';
 import { loadAuditReport, loadManifestForRun, runAudit } from './agents/auditor.js';
 import { loadSimulationReport, runSimulation } from './agents/simulator.js';
 import { loadRootCauseReport, runRootCauseAnalysis } from './agents/rootCause.js';
+import { loadObservatoryReport, runObservatory } from './agents/observatory.js';
+import { runPipeline, type PipelineResult } from './harness/orchestrator.js';
+import { TelemetryLogger } from './harness/telemetry.js';
+import { ObservatoryConfigSchema } from './types/telemetry.js';
 import { CrawlConfigSchema, type CrawlEvent, type CrawlManifest } from './types/crawler.js';
 import {
   AuditConfigSchema,
@@ -75,6 +79,10 @@ const runs = new Map<string, RunRecord>();
 const audits = new Map<string, AuditRecord>();
 const simulations = new Map<string, SimRecord>();
 const rootCauses = new Map<string, RootCauseRecord>();
+const pipelines = new Map<
+  string,
+  { runId: string; status: 'running' | 'complete' | 'partial' | 'failed'; result: PipelineResult | null; error?: string }
+>();
 
 const MIME_TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -718,7 +726,9 @@ export function createServer() {
         .catch((err) => {
           record.status = 'failed';
           record.error = err instanceof Error ? err.message : String(err);
+          const errPayload = `event: rc-error\ndata: ${JSON.stringify({ type: 'rc-error', runId, message: record.error, timestamp: new Date().toISOString() })}\n\n`;
           for (const listener of record.listeners) {
+            listener.write(errPayload);
             listener.end();
           }
           record.listeners.clear();
@@ -866,7 +876,9 @@ export function createServer() {
         .catch((err) => {
           record.status = 'failed';
           record.error = err instanceof Error ? err.message : String(err);
+          const errPayload = `event: rc-error\ndata: ${JSON.stringify({ type: 'rc-error', runId, message: record.error, timestamp: new Date().toISOString() })}\n\n`;
           for (const listener of record.listeners) {
+            listener.write(errPayload);
             listener.end();
           }
           record.listeners.clear();
@@ -1013,7 +1025,9 @@ export function createServer() {
         .catch((err) => {
           record.status = 'failed';
           record.error = err instanceof Error ? err.message : String(err);
+          const errPayload = `event: rc-error\ndata: ${JSON.stringify({ type: 'rc-error', runId, message: record.error, timestamp: new Date().toISOString() })}\n\n`;
           for (const listener of record.listeners) {
+            listener.write(errPayload);
             listener.end();
           }
           record.listeners.clear();
@@ -1055,6 +1069,134 @@ export function createServer() {
         });
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load root-cause report' });
+      }
+      return;
+    }
+
+    // --- LangGraph Full Pipeline API ---
+    if (req.method === 'POST' && pathname === '/api/pipeline') {
+      try {
+        const rawBody = await readBody(req);
+        const body = JSON.parse(rawBody || '{}') as {
+          targetUrl?: string;
+          maxDepth?: number;
+          maxPages?: number;
+          targetSrcDir?: string;
+          enableAi?: boolean;
+        };
+        if (!body.targetUrl) {
+          sendJson(res, 400, { error: 'targetUrl is required' });
+          return;
+        }
+        const runId = `run-${Date.now()}`;
+        const record: {
+          runId: string;
+          status: 'running' | 'complete' | 'partial' | 'failed';
+          result: PipelineResult | null;
+          error?: string;
+        } = { runId, status: 'running', result: null };
+        pipelines.set(runId, record);
+
+        void runPipeline({
+          runId,
+          runsDir: RUNS_DIR,
+          targetUrl: body.targetUrl,
+          maxDepth: body.maxDepth ?? 2,
+          maxPages: body.maxPages ?? 15,
+          targetSrcDir: body.targetSrcDir,
+          enableAi: Boolean(body.enableAi),
+        })
+          .then((result) => {
+            record.status = result.status;
+            record.result = result;
+          })
+          .catch((err) => {
+            record.status = 'failed';
+            record.error = err instanceof Error ? err.message : String(err);
+          });
+
+        sendJson(res, 202, { runId, status: 'running' });
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Invalid pipeline request',
+        });
+      }
+      return;
+    }
+
+    const pipelineMatch = pathname.match(/^\/api\/pipeline\/(.+)$/);
+    if (req.method === 'GET' && pipelineMatch) {
+      const runId = decodeURIComponent(pipelineMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = pipelines.get(runId);
+      if (!record) {
+        sendJson(res, 404, { error: `Pipeline run "${runId}" not found` });
+        return;
+      }
+      sendJson(res, 200, record);
+      return;
+    }
+
+    // --- Observatory & Telemetry API ---
+    const observeMatch = pathname.match(/^\/api\/observe\/(.+)$/);
+    if (observeMatch) {
+      const runId = decodeURIComponent(observeMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      if (req.method === 'POST') {
+        try {
+          const rawBody = await readBody(req);
+          const bodyConfig = rawBody.trim()
+            ? ObservatoryConfigSchema.partial().parse(JSON.parse(rawBody))
+            : {};
+          const report = await runObservatory(runId, { runsDir: RUNS_DIR, config: bodyConfig });
+          sendJson(res, 200, { runId, report });
+        } catch (err) {
+          sendJson(res, 400, {
+            error: err instanceof Error ? err.message : 'Failed to run observatory',
+          });
+        }
+        return;
+      }
+      if (req.method === 'GET') {
+        try {
+          const report = await loadObservatoryReport(RUNS_DIR, runId);
+          if (!report) {
+            sendJson(res, 404, { error: `Observatory report not found for run "${runId}".` });
+            return;
+          }
+          sendJson(res, 200, { runId, report });
+        } catch (err) {
+          sendJson(res, 500, {
+            error: err instanceof Error ? err.message : 'Failed to load observatory report',
+          });
+        }
+        return;
+      }
+    }
+
+    const telemetryMatch = pathname.match(/^\/api\/telemetry\/(.+)$/);
+    if (req.method === 'GET' && telemetryMatch) {
+      const runId = decodeURIComponent(telemetryMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      try {
+        const [events, traces] = await Promise.all([
+          TelemetryLogger.readEvents(RUNS_DIR, runId),
+          TelemetryLogger.readTraces(RUNS_DIR, runId),
+        ]);
+        sendJson(res, 200, { runId, events, traces });
+      } catch (err) {
+        sendJson(res, 500, {
+          error: err instanceof Error ? err.message : 'Failed to load telemetry',
+        });
       }
       return;
     }

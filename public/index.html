@@ -66,8 +66,9 @@
           </label>
         </div>
 
-        <div class="submit-wrap">
-          <button id="start-btn" class="btn btn-primary" type="submit">Start Crawl</button>
+        <div class="submit-wrap" style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
+          <button id="start-btn" class="btn btn-secondary" type="submit">Start Crawl</button>
+          <button id="run-pipeline-btn" class="btn btn-primary" type="button">Run Full Pipeline (LangGraph)</button>
         </div>
       </form>
 
@@ -80,11 +81,13 @@
           <span id="audit-status-badge" class="badge badge-idle">Audit Idle</span>
           <span id="sim-status-badge" class="badge badge-idle">Sim Idle</span>
           <span id="rc-status-badge" class="badge badge-idle">RC Idle</span>
+          <span id="obs-status-badge" class="badge badge-idle">Obs Idle</span>
         </div>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
           <button id="run-audit-btn" class="btn btn-primary" type="button" disabled>Run Audit</button>
           <button id="run-sim-btn" class="btn btn-secondary" type="button" disabled>Run Simulation</button>
           <button id="run-rc-btn" class="btn btn-secondary" type="button" disabled>Run Root Cause</button>
+          <button id="run-obs-btn" class="btn btn-secondary" type="button" disabled>Run Observatory</button>
         </div>
       </div>
     </section>
@@ -121,6 +124,7 @@
       <button id="mode-tab-audit" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-audit">Audit Findings (<span id="audit-tab-count">0</span>)</button>
       <button id="mode-tab-sim" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-sim">User Simulation (<span id="sim-tab-count">0</span>)</button>
       <button id="mode-tab-rc" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-rc">Root Causes (<span id="rc-tab-count">0</span>)</button>
+      <button id="mode-tab-obs" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-obs">Observatory</button>
     </div>
 
     <section id="workspace-crawl" class="workspace" role="tabpanel" aria-labelledby="mode-tab-crawl">
@@ -476,6 +480,39 @@
             <div id="rc-detail-body" class="meta-lists"></div>
           </div>
         </section>
+      </div>
+    </section>
+
+    <section id="workspace-obs" class="audit-workspace hidden" role="tabpanel" aria-labelledby="mode-tab-obs">
+      <div class="audit-summary-grid">
+        <div class="kpi card">
+          <span class="kpi-label">Health</span>
+          <strong id="obs-health" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Failing Stage</span>
+          <strong id="obs-stage" class="kpi-value">None</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Classification</span>
+          <strong id="obs-classification" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Telemetry Events</span>
+          <strong id="obs-events-count" class="kpi-value">0</strong>
+        </div>
+      </div>
+
+      <div class="card" style="padding: 1rem;">
+        <h2 style="margin-top: 0;">Diagnosis &amp; Recovery</h2>
+        <p id="obs-root-cause" class="muted">Run a crawl or pipeline and click <strong>Run Observatory</strong> to inspect run health and telemetry.</p>
+        <div id="obs-ai-box" class="ai-box hidden"></div>
+        <h3>Recovery Steps</h3>
+        <ol id="obs-recovery-list" class="simple-list"></ol>
+        <h3 style="margin-top: 1rem;">Stage Metrics</h3>
+        <div id="obs-metrics-table"></div>
+        <h3 style="margin-top: 1rem;">Telemetry Stream (events.jsonl)</h3>
+        <ul id="obs-events-log" class="event-log"></ul>
       </div>
     </section>
   </main>

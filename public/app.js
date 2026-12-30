@@ -11,10 +11,12 @@ const statusBadge = document.getElementById('run-status-badge');
 const runAuditBtn = document.getElementById('run-audit-btn');
 const runSimBtn = document.getElementById('run-sim-btn');
 const runRcBtn = document.getElementById('run-rc-btn');
+const runObsBtn = document.getElementById('run-obs-btn');
 const auditAiToggle = document.getElementById('audit-ai-toggle');
 const auditStatusBadge = document.getElementById('audit-status-badge');
 const simStatusBadge = document.getElementById('sim-status-badge');
 const rcStatusBadge = document.getElementById('rc-status-badge');
+const obsStatusBadge = document.getElementById('obs-status-badge');
 
 const kpiRoutes = document.getElementById('kpi-routes');
 const kpiForms = document.getElementById('kpi-forms');
@@ -37,10 +39,12 @@ const modeTabCrawl = document.getElementById('mode-tab-crawl');
 const modeTabAudit = document.getElementById('mode-tab-audit');
 const modeTabSim = document.getElementById('mode-tab-sim');
 const modeTabRc = document.getElementById('mode-tab-rc');
+const modeTabObs = document.getElementById('mode-tab-obs');
 const workspaceCrawl = document.getElementById('workspace-crawl');
 const workspaceAudit = document.getElementById('workspace-audit');
 const workspaceSim = document.getElementById('workspace-sim');
 const workspaceRc = document.getElementById('workspace-rc');
+const workspaceObs = document.getElementById('workspace-obs');
 const auditTabCount = document.getElementById('audit-tab-count');
 const simTabCount = document.getElementById('sim-tab-count');
 const rcTabCount = document.getElementById('rc-tab-count');
@@ -164,6 +168,7 @@ function switchWorkspaceMode(mode) {
   const isAudit = mode === 'audit';
   const isSim = mode === 'sim';
   const isRc = mode === 'rc';
+  const isObs = mode === 'obs';
 
   modeTabCrawl.classList.toggle('active', isCrawl);
   modeTabCrawl.setAttribute('aria-selected', String(isCrawl));
@@ -180,6 +185,10 @@ function switchWorkspaceMode(mode) {
   modeTabRc.classList.toggle('active', isRc);
   modeTabRc.setAttribute('aria-selected', String(isRc));
   workspaceRc.classList.toggle('hidden', !isRc);
+
+  modeTabObs.classList.toggle('active', isObs);
+  modeTabObs.setAttribute('aria-selected', String(isObs));
+  workspaceObs.classList.toggle('hidden', !isObs);
 }
 
 function setupKeyboardTablist(tablistSelector, onSelect) {
@@ -649,11 +658,13 @@ modeTabCrawl.addEventListener('click', () => switchWorkspaceMode('crawl'));
 modeTabAudit.addEventListener('click', () => switchWorkspaceMode('audit'));
 modeTabSim.addEventListener('click', () => switchWorkspaceMode('sim'));
 modeTabRc.addEventListener('click', () => switchWorkspaceMode('rc'));
+modeTabObs.addEventListener('click', () => switchWorkspaceMode('obs'));
 setupKeyboardTablist('.main-mode-tabs', (tab) => {
   if (tab === modeTabCrawl) switchWorkspaceMode('crawl');
   else if (tab === modeTabAudit) switchWorkspaceMode('audit');
   else if (tab === modeTabSim) switchWorkspaceMode('sim');
-  else switchWorkspaceMode('rc');
+  else if (tab === modeTabRc) switchWorkspaceMode('rc');
+  else switchWorkspaceMode('obs');
 });
 
 document.addEventListener('keydown', (ev) => {
@@ -811,9 +822,11 @@ form.addEventListener('submit', async (e) => {
   runAuditBtn.disabled = true;
   runSimBtn.disabled = true;
   runRcBtn.disabled = true;
+  runObsBtn.disabled = true;
   setBadge(auditStatusBadge, 'Audit Idle', 'idle');
   setBadge(simStatusBadge, 'Sim Idle', 'idle');
   setBadge(rcStatusBadge, 'RC Idle', 'idle');
+  setBadge(obsStatusBadge, 'Obs Idle', 'idle');
   auditTabCount.textContent = '0';
   simTabCount.textContent = '0';
   rcTabCount.textContent = '0';
@@ -893,6 +906,7 @@ form.addEventListener('submit', async (e) => {
       exportBtn.disabled = false;
       runAuditBtn.disabled = false;
       runSimBtn.disabled = false;
+      runObsBtn.disabled = false;
       startBtn.disabled = false;
       appendLog(eventLogEl, `Completed in ${msg.manifest.durationMs}ms`);
       es.close();
@@ -1290,16 +1304,243 @@ runRcBtn.addEventListener('click', async () => {
       activeRcEventSource = null;
     });
 
-    es.onerror = () => {
+    es.addEventListener('rc-error', (ev) => {
+      const msg = JSON.parse(ev.data);
+      setBadge(rcStatusBadge, 'RC Failed', 'err');
+      runRcBtn.disabled = false;
+      appendLog(rcEventLogEl, `ERROR: ${msg.message}`);
+      es.close();
+      activeRcEventSource = null;
+    });
+
+    es.onerror = async () => {
+      es.close();
+      activeRcEventSource = null;
       if (rcStatusBadge.textContent === 'Clustering…') {
+        try {
+          const pollRes = await fetch(`/api/root-cause/${encodeURIComponent(runId)}`);
+          if (pollRes.ok) {
+            const pollData = await pollRes.json();
+            if (pollData.report) {
+              renderRootCauseReport(pollData.report);
+              setBadge(rcStatusBadge, pollData.status === 'complete' ? 'RC Complete' : 'RC Partial', pollData.status === 'complete' ? 'ok' : 'warn');
+              runRcBtn.disabled = false;
+              return;
+            }
+          }
+        } catch {
+          // ignore fallback error
+        }
         setBadge(rcStatusBadge, 'RC Disconnected', 'warn');
         runRcBtn.disabled = false;
       }
-      es.close();
     };
   } catch (err) {
     setBadge(rcStatusBadge, 'RC Failed', 'err');
     runRcBtn.disabled = false;
     appendLog(rcEventLogEl, `Failed: ${err.message}`);
+  }
+});
+
+
+const obsHealthEl = document.getElementById('obs-health');
+const obsStageEl = document.getElementById('obs-stage');
+const obsClassEl = document.getElementById('obs-classification');
+const obsEventsCountEl = document.getElementById('obs-events-count');
+const obsRootCauseEl = document.getElementById('obs-root-cause');
+const obsAiBoxEl = document.getElementById('obs-ai-box');
+const obsRecoveryListEl = document.getElementById('obs-recovery-list');
+const obsMetricsTableEl = document.getElementById('obs-metrics-table');
+const obsEventsLogEl = document.getElementById('obs-events-log');
+
+runObsBtn.addEventListener('click', async () => {
+  if (!currentManifest) return;
+  const runId = currentManifest.runId;
+  runObsBtn.disabled = true;
+  setBadge(obsStatusBadge, 'Observing…', 'running');
+  switchWorkspaceMode('obs');
+
+  try {
+    const [obsRes, telRes] = await Promise.all([
+      fetch(`/api/observe/${encodeURIComponent(runId)}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enableAi: auditAiToggle.checked }),
+      }),
+      fetch(`/api/telemetry/${encodeURIComponent(runId)}`),
+    ]);
+
+    const obsData = await obsRes.json();
+    if (!obsRes.ok) throw new Error(obsData.error || 'Observatory failed');
+    const telData = telRes.ok ? await telRes.json() : { events: [] };
+
+    const r = obsData.report;
+    obsHealthEl.textContent = r.overallHealth;
+    obsStageEl.textContent = r.failingStage || 'None';
+    obsClassEl.textContent = r.classification;
+    obsEventsCountEl.textContent = String((telData.events || []).length);
+    obsRootCauseEl.textContent = r.rootCause;
+
+    if (r.aiDiagnosis) {
+      obsAiBoxEl.classList.remove('hidden');
+      obsAiBoxEl.textContent = `AI Diagnosis: ${r.aiDiagnosis}`;
+    } else {
+      obsAiBoxEl.classList.add('hidden');
+      obsAiBoxEl.textContent = '';
+    }
+
+    clearElement(obsRecoveryListEl);
+    for (const step of r.recoverySteps) {
+      obsRecoveryListEl.appendChild(makeEl('li', '', step));
+    }
+
+    clearElement(obsMetricsTableEl);
+    const tbl = document.createElement('table');
+    const thead = document.createElement('thead');
+    const htr = document.createElement('tr');
+    ['Stage', 'Status', 'Attempts', 'Duration (ms)', 'Errors'].forEach((h) =>
+      htr.appendChild(makeEl('th', '', h))
+    );
+    thead.appendChild(htr);
+    tbl.appendChild(thead);
+
+    const tbody = document.createElement('tbody');
+    for (const m of r.stageMetrics) {
+      const tr = document.createElement('tr');
+      tr.appendChild(makeEl('td', '', m.stage));
+      tr.appendChild(makeEl('td', '', m.status));
+      tr.appendChild(makeEl('td', '', String(m.attempts)));
+      tr.appendChild(makeEl('td', '', String(m.durationMs)));
+      tr.appendChild(makeEl('td', '', String(m.errors.length)));
+      tbody.appendChild(tr);
+    }
+    tbl.appendChild(tbody);
+    obsMetricsTableEl.appendChild(tbl);
+
+    clearElement(obsEventsLogEl);
+    for (const ev of (telData.events || []).slice(-50)) {
+      appendLog(obsEventsLogEl, `[${ev.stage}] ${ev.eventType}: ${ev.message}`);
+    }
+
+    setBadge(
+      obsStatusBadge,
+      r.overallHealth === 'healthy' ? 'Healthy' : r.overallHealth === 'degraded' ? 'Degraded' : 'Failed',
+      r.overallHealth === 'healthy' ? 'ok' : r.overallHealth === 'degraded' ? 'warn' : 'err'
+    );
+  } catch (err) {
+    setBadge(obsStatusBadge, 'Obs Error', 'err');
+    obsRootCauseEl.textContent = `Observatory failed: ${err.message}`;
+  } finally {
+    runObsBtn.disabled = false;
+  }
+});
+
+
+const runPipelineBtn = document.getElementById('run-pipeline-btn');
+
+runPipelineBtn.addEventListener('click', async () => {
+  const targetUrl = targetUrlInput.value.trim();
+  if (!targetUrl) {
+    targetUrlInput.focus();
+    return;
+  }
+
+  runPipelineBtn.disabled = true;
+  startBtn.disabled = true;
+  setBadge(statusBadge, 'LangGraph Running…', 'running');
+  setBadge(auditStatusBadge, 'Pending…', 'running');
+  setBadge(simStatusBadge, 'Pending…', 'running');
+  setBadge(rcStatusBadge, 'Pending…', 'running');
+  setBadge(obsStatusBadge, 'Pending…', 'running');
+  clearElement(eventLogEl);
+  appendLog(eventLogEl, `Starting LangGraph pipeline for ${targetUrl}`);
+
+  try {
+    const startRes = await fetch('/api/pipeline', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetUrl,
+        maxDepth: Number(document.getElementById('max-depth').value),
+        maxPages: Number(document.getElementById('max-pages').value),
+        targetSrcDir: rcSrcDirInput.value.trim() || undefined,
+        enableAi: auditAiToggle.checked,
+      }),
+    });
+    const startData = await startRes.json();
+    if (!startRes.ok) throw new Error(startData.error || 'Failed to start LangGraph pipeline');
+
+    const runId = startData.runId;
+    appendLog(eventLogEl, `LangGraph runId: ${runId}`);
+
+    let pollData = null;
+    while (true) {
+      await new Promise((r) => setTimeout(r, 900));
+      const pollRes = await fetch(`/api/pipeline/${encodeURIComponent(runId)}`);
+      if (!pollRes.ok) throw new Error('Failed to poll LangGraph pipeline');
+      pollData = await pollRes.json();
+      if (pollData.status !== 'running') break;
+    }
+
+    const res = pollData.result;
+    if (res?.crawlManifest) {
+      currentManifest = res.crawlManifest;
+      currentRoutes = res.crawlManifest.routes;
+      currentPaths = res.crawlManifest.interactionPaths;
+      updateKpis(currentRoutes, currentPaths, res.crawlManifest.durationMs);
+      renderRouteList();
+      if (currentRoutes[0]) {
+        selectedUrl = currentRoutes[0].url;
+        renderInspector(currentRoutes[0]);
+      }
+      exportBtn.disabled = false;
+      runAuditBtn.disabled = false;
+      runSimBtn.disabled = false;
+      runRcBtn.disabled = false;
+      runObsBtn.disabled = false;
+    }
+    if (res?.auditReport) {
+      renderAuditReport(res.auditReport);
+      setBadge(auditStatusBadge, 'Audit Complete', 'ok');
+    } else {
+      setBadge(auditStatusBadge, 'Audit Skipped', 'warn');
+    }
+    if (res?.simulationReport) {
+      renderSimulationReport(res.simulationReport);
+      setBadge(simStatusBadge, 'Sim Complete', 'ok');
+    } else {
+      setBadge(simStatusBadge, 'Sim Skipped', 'warn');
+    }
+    if (res?.rootCauseReport) {
+      renderRootCauseReport(res.rootCauseReport);
+      setBadge(rcStatusBadge, 'RC Complete', 'ok');
+    } else {
+      setBadge(rcStatusBadge, 'RC Skipped', 'warn');
+    }
+    if (res?.observatory) {
+      const r = res.observatory;
+      obsHealthEl.textContent = r.overallHealth;
+      obsStageEl.textContent = r.failingStage || 'None';
+      obsClassEl.textContent = r.classification;
+      obsRootCauseEl.textContent = r.rootCause;
+      setBadge(
+        obsStatusBadge,
+        r.overallHealth === 'healthy' ? 'Healthy' : r.overallHealth === 'degraded' ? 'Degraded' : 'Failed',
+        r.overallHealth === 'healthy' ? 'ok' : r.overallHealth === 'degraded' ? 'warn' : 'err'
+      );
+    }
+
+    setBadge(
+      statusBadge,
+      pollData.status === 'complete' ? 'Pipeline Complete' : pollData.status === 'partial' ? 'Pipeline Partial' : 'Pipeline Failed',
+      pollData.status === 'complete' ? 'ok' : pollData.status === 'partial' ? 'warn' : 'err'
+    );
+    appendLog(eventLogEl, `LangGraph pipeline finished (${pollData.status})`);
+  } catch (err) {
+    setBadge(statusBadge, 'Pipeline Failed', 'err');
+    appendLog(eventLogEl, `LangGraph pipeline failed: ${err.message}`);
+  } finally {
+    runPipelineBtn.disabled = false;
+    startBtn.disabled = false;
   }
 });

@@ -4,6 +4,8 @@ import { CrawlerAgent } from './agents/crawler.js';
 import { runAudit } from './agents/auditor.js';
 import { runSimulation } from './agents/simulator.js';
 import { runRootCauseAnalysis } from './agents/rootCause.js';
+import { runObservatory } from './agents/observatory.js';
+import { runPipeline } from './harness/orchestrator.js';
 import { isValidRunId } from './types/auditor.js';
 
 async function runCrawlCommand(args: string[]) {
@@ -286,6 +288,87 @@ async function runRootCauseCommand(args: string[]) {
   console.log(`Report written to: ${outPath}`);
 }
 
+async function runObserveCommand(args: string[]) {
+  const runId = args[0];
+  if (!runId) {
+    console.error('Usage: npm run observe -- <runId> [--ai] [--host <url>] [--model <name>]');
+    process.exit(1);
+  }
+  if (!isValidRunId(runId)) {
+    console.error(`Invalid run ID "${runId}".`);
+    process.exit(1);
+  }
+
+  let enableAi = false;
+  let ollamaHost: string | undefined;
+  let ollamaModel: string | undefined;
+  for (let i = 1; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '--ai') enableAi = true;
+    else if (flag === '--host' && args[i + 1]) ollamaHost = args[++i];
+    else if (flag === '--model' && args[i + 1]) ollamaModel = args[++i];
+    else {
+      console.error(`Unknown flag: ${flag}`);
+      process.exit(1);
+    }
+  }
+
+  const report = await runObservatory(runId, {
+    config: {
+      enableAi,
+      ...(ollamaHost ? { ollamaHost } : {}),
+      ...(ollamaModel ? { ollamaModel } : {}),
+    },
+  });
+
+  console.log(`\nObservatory Diagnosis for ${runId}`);
+  console.log(`Health: ${report.overallHealth} | Classification: ${report.classification}`);
+  console.log(`Root Cause: ${report.rootCause}`);
+  if (report.recoverySteps.length > 0) {
+    console.log('Recovery Steps:');
+    report.recoverySteps.forEach((step, idx) => console.log(`  ${idx + 1}. ${step}`));
+  }
+  console.log(`Report written to: ${path.resolve('runs', runId, '07-observatory-report.json')}`);
+}
+
+async function runPipelineCommand(args: string[]) {
+  const targetUrl = args[0];
+  if (!targetUrl) {
+    console.error('Usage: npm run pipeline -- <targetUrl> [--src <dir>] [--max-depth <n>] [--max-pages <n>] [--ai]');
+    process.exit(1);
+  }
+
+  let targetSrcDir: string | undefined;
+  let maxDepth = 2;
+  let maxPages = 15;
+  let enableAi = false;
+
+  for (let i = 1; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '--ai') enableAi = true;
+    else if (flag === '--src' && args[i + 1]) targetSrcDir = args[++i];
+    else if (flag === '--max-depth' && args[i + 1]) maxDepth = Number(args[++i]);
+    else if (flag === '--max-pages' && args[i + 1]) maxPages = Number(args[++i]);
+    else {
+      console.error(`Unknown flag: ${flag}`);
+      process.exit(1);
+    }
+  }
+
+  const result = await runPipeline({
+    targetUrl,
+    targetSrcDir,
+    maxDepth,
+    maxPages,
+    enableAi,
+  });
+
+  console.log(`\nPipeline ${result.runId} finished with status: ${result.status}`);
+  console.log(`Observatory health: ${result.observatory.overallHealth} (${result.observatory.classification})`);
+  console.log(`Telemetry: ${path.resolve('runs', result.runId, 'telemetry', 'events.jsonl')}`);
+  console.log(`Diagnosis: ${path.resolve('runs', result.runId, 'diagnosis.md')}`);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === 'audit') {
@@ -294,6 +377,10 @@ async function main() {
     await runSimulateCommand(args.slice(1));
   } else if (args[0] === 'root-cause') {
     await runRootCauseCommand(args.slice(1));
+  } else if (args[0] === 'observe') {
+    await runObserveCommand(args.slice(1));
+  } else if (args[0] === 'pipeline') {
+    await runPipelineCommand(args.slice(1));
   } else if (args[0] === 'crawl') {
     await runCrawlCommand(args.slice(1));
   } else {

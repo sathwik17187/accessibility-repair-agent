@@ -287,6 +287,7 @@ export function clusterFindingsAndIssues(
       cluster.routes.add(extractRoutePath(issue.routeUrl));
       if (issue.selector) cluster.selectors.push(issue.selector);
       if (issue.evidence) cluster.snippets.push(issue.evidence);
+      if (issue.description) cluster.hints.push(issue.description);
     }
   }
 
@@ -391,9 +392,13 @@ export async function runRootCauseAnalysis(
 ): Promise<RootCauseReport> {
   const runsDir = options.runsDir ?? path.resolve('runs');
   const runDir = resolveSafeRunDir(runsDir, runId);
+  const rawConfig = { ...options.config };
+  if (typeof rawConfig.targetSrcDir === 'string' && rawConfig.targetSrcDir.trim() === '') {
+    delete rawConfig.targetSrcDir;
+  }
   const config = RootCauseConfigSchema.parse({
     enableAi: process.env.RC_AI_REVIEW === 'true',
-    ...options.config,
+    ...rawConfig,
   });
 
   const emit = options.onEvent ?? (() => {});
@@ -421,8 +426,13 @@ export async function runRootCauseAnalysis(
   let sourceIndex: SourceIndex | null = null;
   let resolvedSourceDir: string | null = null;
   if (config.targetSrcDir) {
-    sourceIndex = await SourceIndex.build(config.targetSrcDir);
-    resolvedSourceDir = sourceIndex.rootDir;
+    try {
+      sourceIndex = await SourceIndex.build(config.targetSrcDir);
+      resolvedSourceDir = sourceIndex.rootDir;
+    } catch {
+      // Non-fatal: continue clustering without source mapping if directory is unreadable/missing
+      resolvedSourceDir = null;
+    }
   }
 
   emit({

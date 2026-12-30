@@ -13,26 +13,28 @@ Build an end-to-end, 6-agent pipeline in **Node.js + TypeScript** that explores 
 
 - [x] **4. Root-Cause Agent** — Implemented in `src/agents/rootCause.ts`, `src/utils/sourceIndex.ts`, `src/types/rootCause.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with deterministic cross-route deduplication, cross-agent Auditor + Simulator merging (e.g. `custom-focus-visible` + `focus-invisible`, modal focus issues, missing labels), target source-code indexing (`.html`, `.jsx`, `.tsx`, `.css`, `.js`, `.ts`, etc. with line numbers and confidence), optional local Ollama `aiSummary` refinement (atomic save first, offline fallback), CLI (`npm run root-cause -- <runId> [targetSrcDir]`), HTTP/SSE API (`/api/root-cause/:runId`), Root Causes dashboard tab, and Vitest tests (`tests/rootCause.test.ts`).
 
+- [x] **5. Execution Harness, Telemetry & Observatory Agent** — Implemented in `src/types/telemetry.ts`, `src/harness/telemetry.ts`, `src/harness/runner.ts`, `src/harness/orchestrator.ts`, `src/agents/observatory.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with append-only `events.jsonl` logging, stage spans (`traces.json`), timeout/retry & Zod validation gates, automatic failure classification (`07-observatory-report.json` + `diagnosis.md`), optional local Ollama diagnosis, Observatory dashboard tab, and Vitest tests (`tests/harness.test.ts`).
+
 ### What Has To Be Done Next
-- [ ] **5. Execution Harness, Telemetry & Observatory Agent** (`events.jsonl`, stage spans, failure diagnosis).
 - [ ] **6. Repair Agent** (bounded source-code patches via local Ollama + build check).
 - [ ] **7. Evaluator Agent** (before/after re-auditing, regression checks, final report).
 - [ ] **8. MCP Servers** (`a11y-browser` and `a11y-observatory` over `stdio`).
 
 *(Note: `src/llm/ollamaClient.ts` for local Ollama `http://127.0.0.1:11434` with structured JSON output and offline fallback is already implemented and shared across upcoming agents.)*
 
-### How to Build the Next Agent (5. Execution Harness, Telemetry & Observatory Agent)
-1. **Define telemetry & observatory contracts (`src/types/telemetry.ts`)**:
-   - Create `zod` schemas for `TelemetryEvent` (timestamp, `runId`, `stage`, `eventType`, `durationMs`, `status`, `error`), `StageSpan`, and `ObservatoryReport` (`07-observatory-report.json` + `diagnosis.md`).
-2. **Build telemetry logger & execution harness (`src/harness/telemetry.ts`, `src/harness/runner.ts`)**:
-   - Append structured JSON lines to `runs/<runId>/telemetry/events.jsonl` and write `traces.json`.
-   - Wrap agent stages with configurable timeouts, retry policies, and strict `zod` input/output validation gates.
-3. **Implement the Observatory Agent (`src/agents/observatory.ts`)**:
-   - Inspect `events.jsonl`, stage outputs, and error payloads to classify failures (e.g. target server unreachable, Ollama invalid JSON/offline, selector drift, unbuildable patch) and suggest concrete recovery steps.
-4. **Wire into CLI & Orchestrator (`src/harness/orchestrator.ts`, `src/cli.ts`)**:
-   - Add `npm run observe -- <runId>` and wire full-stage orchestration (`crawl → audit + simulate → root-cause`) with automatic Observatory invocation on failure.
-5. **Verify (`tests/harness.test.ts`)**:
-   - Test timeout/retry handling, valid `events.jsonl` emission, and Observatory diagnosis on synthetic failed runs.
+### How to Build the Next Agent (6. Repair Agent)
+1. **Define repair contracts (`src/types/repair.ts`)**:
+   - Create `zod` schemas for `CodePatch` (`groupId`, `filePath`, `unifiedDiff`, `summary`, `applied`, `buildVerified`) and `RepairReport` (`05-repairs.json` + `.patch` files).
+2. **Add isolated workspace & diff utilities (`src/utils/diff.ts`)**:
+   - Copy or create an isolated git worktree of the target app so unreviewed patches never modify the main working tree.
+   - Generate and apply unified diffs cleanly (using `diff` or line-range replacement) and run the target app's build/typecheck command.
+3. **Implement the Repair Agent (`src/agents/repair.ts`)**:
+   - Read `runs/<runId>/04-root-causes.json` and the suspected source files.
+   - Use `OllamaClient` (`src/llm/ollamaClient.ts`) with a coding model (or deterministic rule-based HTML/ARIA fixes when offline) to generate minimal, bounded accessibility patches (labels, `alt`, `aria-*`, focus rings, semantic buttons).
+4. **Wire into CLI, Backend & Dashboard**:
+   - Add `npm run repair -- <runId> <targetSrcDir>` in `src/cli.ts` and `package.json`, plus `POST /api/repair/:runId` and a **Repairs** tab in `public/`.
+5. **Verify (`tests/repair.test.ts`)**:
+   - Test patch generation, isolated application, and build verification against a sample target directory.
 
 ---
 
@@ -337,3 +339,24 @@ Start the server with `npm run dev` and open `http://127.0.0.1:4173`:
   - `POST /api/root-cause/:runId` (`202` started, `400` invalid ID/config, `404` missing audit & sim reports, `409` already running)
   - `GET /api/root-cause/:runId` (status and `RootCauseReport`)
   - `GET /api/root-cause/:runId/events` (SSE stream: `rc-started`, `rc-indexed`, `rc-clustered`, `rc-finished`)
+
+---
+
+## How to Run & Test (Harness, Pipeline & Observatory Agent)
+
+### 1. Run the Full Orchestrated Pipeline via CLI
+Runs `crawl → audit → simulate → root-cause` inside the execution harness (with `events.jsonl`, `traces.json`, and automatic Observatory diagnosis):
+```bash
+npm run pipeline -- http://127.0.0.1:4173/demo-target --max-depth 1 --max-pages 5
+```
+
+### 2. Run Observatory Diagnostics on Any Existing Run
+```bash
+npm run observe -- <runId>
+```
+Optional `--ai` flag uses local Ollama to add an `aiDiagnosis` summary. Outputs `runs/<runId>/07-observatory-report.json` and `runs/<runId>/diagnosis.md`.
+
+### 3. Inspect via Dashboard & HTTP API
+Start `npm run dev`, open `http://127.0.0.1:4173`, run a crawl (and any agents), then click **Run Observatory** to view run health, failing stage, failure classification, recovery steps, stage metrics, and `events.jsonl` logs.
+- `POST /api/observe/:runId` / `GET /api/observe/:runId`
+- `GET /api/telemetry/:runId` (`events` from `events.jsonl` and `traces` from `traces.json`)
