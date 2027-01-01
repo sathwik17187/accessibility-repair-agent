@@ -6,6 +6,8 @@ import { CrawlerAgent } from './agents/crawler.js';
 import { loadAuditReport, loadManifestForRun, runAudit } from './agents/auditor.js';
 import { loadSimulationReport, runSimulation } from './agents/simulator.js';
 import { loadRootCauseReport, runRootCauseAnalysis } from './agents/rootCause.js';
+import { loadRepairReport, runRepairAgent } from './agents/repair.js';
+import { loadEvaluationReport, runEvaluator } from './agents/evaluator.js';
 import { loadObservatoryReport, runObservatory } from './agents/observatory.js';
 import { runPipeline, type PipelineResult } from './harness/orchestrator.js';
 import { TelemetryLogger } from './harness/telemetry.js';
@@ -28,6 +30,16 @@ import {
   type RootCauseEvent,
   type RootCauseReport,
 } from './types/rootCause.js';
+import {
+  RepairConfigSchema,
+  type RepairEvent,
+  type RepairReport,
+} from './types/repair.js';
+import {
+  EvaluationConfigSchema,
+  type EvaluationEvent,
+  type EvaluationReport,
+} from './types/evaluator.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT_DIR = path.resolve(__dirname, '..');
@@ -75,10 +87,32 @@ interface RootCauseRecord {
   error?: string;
 }
 
+interface RepairRecord {
+  runId: string;
+  status: 'running' | 'complete' | 'partial' | 'failed';
+  startedAt: string;
+  events: RepairEvent[];
+  listeners: Set<http.ServerResponse>;
+  report: RepairReport | null;
+  error?: string;
+}
+
+interface EvaluationRecord {
+  runId: string;
+  status: 'running' | 'improved' | 'unchanged' | 'regressed' | 'partial' | 'failed';
+  startedAt: string;
+  events: EvaluationEvent[];
+  listeners: Set<http.ServerResponse>;
+  report: EvaluationReport | null;
+  error?: string;
+}
+
 const runs = new Map<string, RunRecord>();
 const audits = new Map<string, AuditRecord>();
 const simulations = new Map<string, SimRecord>();
 const rootCauses = new Map<string, RootCauseRecord>();
+const repairs = new Map<string, RepairRecord>();
+const evaluations = new Map<string, EvaluationRecord>();
 const pipelines = new Map<
   string,
   { runId: string; status: 'running' | 'complete' | 'partial' | 'failed'; result: PipelineResult | null; error?: string }
@@ -1069,6 +1103,295 @@ export function createServer() {
         });
       } catch (err) {
         sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load root-cause report' });
+      }
+      return;
+    }
+
+    // --- Repair Agent API ---
+    const repairEventsMatch = pathname.match(/^\/api\/repair\/(.+?)\/events$/);
+    if (req.method === 'GET' && repairEventsMatch) {
+      const runId = decodeURIComponent(repairEventsMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = repairs.get(runId);
+      if (!record) {
+        sendJson(res, 404, { error: `Repair run "${runId}" not found` });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      for (const pastEvent of record.events) {
+        res.write(`event: ${pastEvent.type}\ndata: ${JSON.stringify(pastEvent)}\n\n`);
+      }
+      if (record.status !== 'running') {
+        res.end();
+        return;
+      }
+      record.listeners.add(res);
+      req.on('close', () => {
+        record.listeners.delete(res);
+      });
+      return;
+    }
+
+    const repairMatch = pathname.match(/^\/api\/repair\/(.+)$/);
+    if (req.method === 'POST' && repairMatch) {
+      const runId = decodeURIComponent(repairMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const existing = repairs.get(runId);
+      if (existing && existing.status === 'running') {
+        sendJson(res, 409, { error: `A repair run is already active for "${runId}".` });
+        return;
+      }
+      const hasRc = await loadRootCauseReport(RUNS_DIR, runId).catch(() => null);
+      if (!hasRc) {
+        sendJson(res, 404, {
+          error: `Root-cause report 04-root-causes.json not found for run "${runId}". Run root-cause analysis first.`,
+        });
+        return;
+      }
+
+      let bodyConfig = {};
+      try {
+        const rawBody = await readBody(req);
+        if (rawBody.trim()) {
+          bodyConfig = RepairConfigSchema.partial().parse(JSON.parse(rawBody));
+        }
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Invalid repair configuration',
+        });
+        return;
+      }
+
+      const record: RepairRecord = {
+        runId,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        events: [],
+        listeners: new Set(),
+        report: null,
+      };
+      repairs.set(runId, record);
+
+      void runRepairAgent(runId, {
+        runsDir: RUNS_DIR,
+        config: bodyConfig,
+        onEvent: (event) => {
+          record.events.push(event);
+          const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+          for (const listener of record.listeners) {
+            listener.write(payload);
+          }
+        },
+      })
+        .then((report) => {
+          record.status = report.status;
+          record.report = report;
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        })
+        .catch((err) => {
+          record.status = 'failed';
+          record.error = err instanceof Error ? err.message : String(err);
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        });
+
+      sendJson(res, 202, { runId, status: 'running' });
+      return;
+    }
+
+    if (req.method === 'GET' && repairMatch) {
+      const runId = decodeURIComponent(repairMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = repairs.get(runId);
+      if (record) {
+        sendJson(res, 200, {
+          runId: record.runId,
+          status: record.status,
+          startedAt: record.startedAt,
+          error: record.error ?? null,
+          report: record.report,
+        });
+        return;
+      }
+      try {
+        const report = await loadRepairReport(RUNS_DIR, runId);
+        if (!report) {
+          sendJson(res, 404, { error: `Repair report not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 200, {
+          runId,
+          status: report.status,
+          startedAt: report.startedAt,
+          error: null,
+          report,
+        });
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load repair report' });
+      }
+      return;
+    }
+
+    // --- Evaluator Agent API ---
+    const evalEventsMatch = pathname.match(/^\/api\/evaluate\/(.+?)\/events$/);
+    if (req.method === 'GET' && evalEventsMatch) {
+      const runId = decodeURIComponent(evalEventsMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = evaluations.get(runId);
+      if (!record) {
+        sendJson(res, 404, { error: `Evaluation run "${runId}" not found` });
+        return;
+      }
+      res.writeHead(200, {
+        'Content-Type': 'text/event-stream; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      });
+      for (const pastEvent of record.events) {
+        res.write(`event: ${pastEvent.type}\ndata: ${JSON.stringify(pastEvent)}\n\n`);
+      }
+      if (record.status !== 'running') {
+        res.end();
+        return;
+      }
+      record.listeners.add(res);
+      req.on('close', () => {
+        record.listeners.delete(res);
+      });
+      return;
+    }
+
+    const evalMatch = pathname.match(/^\/api\/evaluate\/(.+)$/);
+    if (req.method === 'POST' && evalMatch) {
+      const runId = decodeURIComponent(evalMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const existing = evaluations.get(runId);
+      if (existing && existing.status === 'running') {
+        sendJson(res, 409, { error: `An evaluation run is already active for "${runId}".` });
+        return;
+      }
+      try {
+        await loadManifestForRun(RUNS_DIR, runId);
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+          sendJson(res, 404, { error: `Crawl manifest not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 400, { error: err instanceof Error ? err.message : 'Invalid crawl manifest' });
+        return;
+      }
+
+      let bodyConfig = {};
+      try {
+        const rawBody = await readBody(req);
+        if (rawBody.trim()) {
+          bodyConfig = EvaluationConfigSchema.partial().parse(JSON.parse(rawBody));
+        }
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Invalid evaluation configuration',
+        });
+        return;
+      }
+
+      const record: EvaluationRecord = {
+        runId,
+        status: 'running',
+        startedAt: new Date().toISOString(),
+        events: [],
+        listeners: new Set(),
+        report: null,
+      };
+      evaluations.set(runId, record);
+
+      void runEvaluator(runId, {
+        runsDir: RUNS_DIR,
+        config: bodyConfig,
+        onEvent: (event) => {
+          record.events.push(event);
+          const payload = `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`;
+          for (const listener of record.listeners) {
+            listener.write(payload);
+          }
+        },
+      })
+        .then((report) => {
+          record.status = report.status;
+          record.report = report;
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        })
+        .catch((err) => {
+          record.status = 'failed';
+          record.error = err instanceof Error ? err.message : String(err);
+          for (const listener of record.listeners) {
+            listener.end();
+          }
+          record.listeners.clear();
+        });
+
+      sendJson(res, 202, { runId, status: 'running' });
+      return;
+    }
+
+    if (req.method === 'GET' && evalMatch) {
+      const runId = decodeURIComponent(evalMatch[1]);
+      if (!isValidRunId(runId)) {
+        sendJson(res, 400, { error: `Invalid run ID "${runId}"` });
+        return;
+      }
+      const record = evaluations.get(runId);
+      if (record) {
+        sendJson(res, 200, {
+          runId: record.runId,
+          status: record.status,
+          startedAt: record.startedAt,
+          error: record.error ?? null,
+          report: record.report,
+        });
+        return;
+      }
+      try {
+        const report = await loadEvaluationReport(RUNS_DIR, runId);
+        if (!report) {
+          sendJson(res, 404, { error: `Evaluation report not found for run "${runId}".` });
+          return;
+        }
+        sendJson(res, 200, {
+          runId,
+          status: report.status,
+          startedAt: report.startedAt,
+          error: null,
+          report,
+        });
+      } catch (err) {
+        sendJson(res, 500, { error: err instanceof Error ? err.message : 'Failed to load evaluation report' });
       }
       return;
     }

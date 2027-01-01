@@ -5,11 +5,15 @@ import { CrawlerAgent } from '../agents/crawler.js';
 import { runAudit, writeJsonAtomic } from '../agents/auditor.js';
 import { runSimulation } from '../agents/simulator.js';
 import { runRootCauseAnalysis } from '../agents/rootCause.js';
+import { runRepairAgent } from '../agents/repair.js';
+import { runEvaluator } from '../agents/evaluator.js';
 import { runObservatory } from '../agents/observatory.js';
 import { CrawlManifestSchema, type CrawlManifest } from '../types/crawler.js';
 import { AuditFindingsReportSchema, type AuditFindingsReport } from '../types/auditor.js';
 import { SimulationReportSchema, type SimulationReport } from '../types/simulator.js';
 import { RootCauseReportSchema, type RootCauseReport } from '../types/rootCause.js';
+import { RepairReportSchema, type RepairReport } from '../types/repair.js';
+import { EvaluationReportSchema, type EvaluationReport } from '../types/evaluator.js';
 import type { ObservatoryReport } from '../types/telemetry.js';
 import { TelemetryLogger } from './telemetry.js';
 import { runStageWithHarness } from './runner.js';
@@ -33,6 +37,8 @@ export interface PipelineResult {
   auditReport: AuditFindingsReport | null;
   simulationReport: SimulationReport | null;
   rootCauseReport: RootCauseReport | null;
+  repairReport: RepairReport | null;
+  evaluationReport: EvaluationReport | null;
   observatory: ObservatoryReport;
 }
 
@@ -51,6 +57,8 @@ const PipelineState = Annotation.Root({
   auditReport: Annotation<AuditFindingsReport | null>(),
   simulationReport: Annotation<SimulationReport | null>(),
   rootCauseReport: Annotation<RootCauseReport | null>(),
+  repairReport: Annotation<RepairReport | null>(),
+  evaluationReport: Annotation<EvaluationReport | null>(),
   observatoryReport: Annotation<ObservatoryReport | null>(),
   error: Annotation<string | null>(),
 });
@@ -187,6 +195,73 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
         };
       }
     })
+    .addNode('repair', async (state): Promise<Partial<GraphState>> => {
+      try {
+        const repairReport = await runStageWithHarness({
+          stage: 'repair',
+          telemetry,
+          timeoutMs: state.stageTimeoutMs,
+          maxRetries: state.maxRetries,
+          artifactPath: '05-repairs.json',
+          outputSchema: RepairReportSchema,
+          fn: () =>
+            runRepairAgent(state.runId, {
+              runsDir: state.runsDir,
+              rootCauseReport: state.rootCauseReport ?? undefined,
+              config: {
+                targetSrcDir: state.targetSrcDir,
+                enableAi: state.enableAi,
+              },
+            }),
+        });
+        return {
+          repairReport,
+          status:
+            repairReport.status === 'failed'
+              ? 'failed'
+              : repairReport.status === 'partial' && state.status !== 'failed'
+                ? 'partial'
+                : state.status,
+        };
+      } catch (err) {
+        return {
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    })
+    .addNode('evaluator', async (state): Promise<Partial<GraphState>> => {
+      try {
+        const evaluationReport = await runStageWithHarness({
+          stage: 'evaluate',
+          telemetry,
+          timeoutMs: state.stageTimeoutMs,
+          maxRetries: state.maxRetries,
+          artifactPath: '06-evaluation-report.json',
+          outputSchema: EvaluationReportSchema,
+          fn: () =>
+            runEvaluator(state.runId, {
+              runsDir: state.runsDir,
+              manifest: state.crawlManifest ?? undefined,
+              baselineAudit: state.auditReport,
+              baselineSimulation: state.simulationReport,
+              config: { captureScreenshots: false },
+            }),
+        });
+        return {
+          evaluationReport,
+          status:
+            evaluationReport.status === 'regressed' || evaluationReport.status === 'failed'
+              ? 'partial'
+              : state.status,
+        };
+      } catch (err) {
+        return {
+          status: 'failed',
+          error: err instanceof Error ? err.message : String(err),
+        };
+      }
+    })
     .addNode('observatory', async (state): Promise<Partial<GraphState>> => {
       await telemetry.finalize(state.status);
       const observatoryReport = await runObservatory(state.runId, {
@@ -199,7 +274,13 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
     .addConditionalEdges('crawler', (s) => routeOrObserve(s, 'auditor'), ['auditor', 'observatory'])
     .addConditionalEdges('auditor', (s) => routeOrObserve(s, 'simulator'), ['simulator', 'observatory'])
     .addConditionalEdges('simulator', (s) => routeOrObserve(s, 'rootCause'), ['rootCause', 'observatory'])
-    .addEdge('rootCause', 'observatory')
+    .addConditionalEdges(
+      'rootCause',
+      (s) => (s.status !== 'failed' && s.targetSrcDir ? 'repair' : 'observatory'),
+      ['repair', 'observatory']
+    )
+    .addConditionalEdges('repair', (s) => routeOrObserve(s, 'evaluator'), ['evaluator', 'observatory'])
+    .addEdge('evaluator', 'observatory')
     .addEdge('observatory', END);
 
   const app = graph.compile();
@@ -218,6 +299,8 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
     auditReport: null,
     simulationReport: null,
     rootCauseReport: null,
+    repairReport: null,
+    evaluationReport: null,
     observatoryReport: null,
     error: null,
   });
@@ -229,6 +312,8 @@ export async function runPipeline(options: PipelineOptions): Promise<PipelineRes
     auditReport: finalState.auditReport,
     simulationReport: finalState.simulationReport,
     rootCauseReport: finalState.rootCauseReport,
+    repairReport: finalState.repairReport,
+    evaluationReport: finalState.evaluationReport,
     observatory: finalState.observatoryReport!,
   };
 }

@@ -21,6 +21,8 @@
       <button id="export-audit-btn" class="btn btn-secondary" type="button" disabled>Export Audit JSON</button>
       <button id="export-sim-btn" class="btn btn-secondary" type="button" disabled>Export Sim JSON</button>
       <button id="export-rc-btn" class="btn btn-secondary" type="button" disabled>Export Root Causes JSON</button>
+      <button id="export-repair-btn" class="btn btn-secondary" type="button" disabled>Export Repairs JSON</button>
+      <button id="export-eval-btn" class="btn btn-secondary" type="button" disabled>Export Eval JSON</button>
     </div>
   </header>
 
@@ -81,12 +83,16 @@
           <span id="audit-status-badge" class="badge badge-idle">Audit Idle</span>
           <span id="sim-status-badge" class="badge badge-idle">Sim Idle</span>
           <span id="rc-status-badge" class="badge badge-idle">RC Idle</span>
+          <span id="repair-status-badge" class="badge badge-idle">Repair Idle</span>
+          <span id="eval-status-badge" class="badge badge-idle">Eval Idle</span>
           <span id="obs-status-badge" class="badge badge-idle">Obs Idle</span>
         </div>
         <div style="display: flex; gap: 0.5rem; flex-wrap: wrap;">
           <button id="run-audit-btn" class="btn btn-primary" type="button" disabled>Run Audit</button>
           <button id="run-sim-btn" class="btn btn-secondary" type="button" disabled>Run Simulation</button>
           <button id="run-rc-btn" class="btn btn-secondary" type="button" disabled>Run Root Cause</button>
+          <button id="run-repair-btn" class="btn btn-secondary" type="button" disabled>Run Repair</button>
+          <button id="run-eval-btn" class="btn btn-secondary" type="button" disabled>Run Evaluation</button>
           <button id="run-obs-btn" class="btn btn-secondary" type="button" disabled>Run Observatory</button>
         </div>
       </div>
@@ -124,6 +130,8 @@
       <button id="mode-tab-audit" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-audit">Audit Findings (<span id="audit-tab-count">0</span>)</button>
       <button id="mode-tab-sim" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-sim">User Simulation (<span id="sim-tab-count">0</span>)</button>
       <button id="mode-tab-rc" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-rc">Root Causes (<span id="rc-tab-count">0</span>)</button>
+      <button id="mode-tab-repair" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-repair">Repairs (<span id="repair-tab-count">0</span>)</button>
+      <button id="mode-tab-eval" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-eval">Evaluation</button>
       <button id="mode-tab-obs" class="tab" type="button" role="tab" aria-selected="false" aria-controls="workspace-obs">Observatory</button>
     </div>
 
@@ -480,6 +488,119 @@
             <div id="rc-detail-body" class="meta-lists"></div>
           </div>
         </section>
+      </div>
+    </section>
+
+    <section id="workspace-repair" class="audit-workspace hidden" role="tabpanel" aria-labelledby="mode-tab-repair">
+      <div class="card filter-bar" role="region" aria-label="Repair Settings">
+        <div class="field" style="grid-column: span 2;">
+          <label for="repair-src-dir">Target Source Directory (optional if set during Root Cause)</label>
+          <input id="repair-src-dir" type="text" placeholder="e.g. ./examples/demo-app/src" />
+        </div>
+        <div class="field" style="grid-column: span 2;">
+          <label for="repair-build-cmd">Build Check Command (optional, runs in isolated copy)</label>
+          <input id="repair-build-cmd" type="text" placeholder="e.g. npm run build" />
+        </div>
+      </div>
+
+      <section class="audit-kpi-grid" aria-label="Repair Summary Counts">
+        <div class="kpi card">
+          <span class="kpi-label">Total Groups</span>
+          <strong id="repair-count-total" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Patches Applied</span>
+          <strong id="repair-count-applied" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Skipped</span>
+          <strong id="repair-count-skipped" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">AI Patches</span>
+          <strong id="repair-count-ai" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Build Check</span>
+          <strong id="repair-build-status" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Status</span>
+          <strong id="repair-report-status" class="kpi-value">—</strong>
+        </div>
+      </section>
+
+      <div class="workspace">
+        <aside class="sidebar card" aria-label="Generated Patches List">
+          <div class="sidebar-header">
+            <h2>Patches</h2>
+          </div>
+          <ul id="repair-list" class="route-list" aria-live="polite">
+            <li class="empty-state">Run Root-Cause Analysis, then click <strong>Run Repair</strong> to generate isolated patches.</li>
+          </ul>
+          <div class="log-section">
+            <h3>Repair Stream</h3>
+            <ul id="repair-event-log" class="event-log" aria-live="polite"></ul>
+          </div>
+        </aside>
+
+        <section class="inspector card" aria-label="Patch Diff Detail">
+          <div id="repair-detail-empty" class="empty-state">
+            Select a patch on the left to inspect its unified diff, strategy, and verification status.
+          </div>
+          <div id="repair-detail-content" class="hidden">
+            <div class="inspector-header">
+              <div>
+                <h2 id="repair-detail-title">Patch</h2>
+                <p id="repair-detail-meta" class="muted"></p>
+              </div>
+              <span id="repair-detail-badge" class="badge badge-neutral"></span>
+            </div>
+            <p id="repair-detail-summary"></p>
+            <h3>Unified Diff</h3>
+            <pre id="repair-detail-diff" class="code-block"></pre>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <section id="workspace-eval" class="audit-workspace hidden" role="tabpanel" aria-labelledby="mode-tab-eval">
+      <div class="disclaimer-banner" role="note">
+        Zero automated violations or regressions does not mean an application is fully accessible or WCAG compliant. Manual accessibility review is still required.
+      </div>
+      <section class="audit-kpi-grid" aria-label="Evaluation Summary Counts">
+        <div class="kpi card">
+          <span class="kpi-label">Status</span>
+          <strong id="eval-status-val" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Before → After</span>
+          <strong id="eval-before-after" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Resolved</span>
+          <strong id="eval-resolved" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Persistent</span>
+          <strong id="eval-persistent" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Regressed</span>
+          <strong id="eval-regressed" class="kpi-value val-err">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Resolution Rate</span>
+          <strong id="eval-rate" class="kpi-value">—</strong>
+        </div>
+      </section>
+      <div class="card" style="padding: 1rem;">
+        <h2 style="margin-top: 0;">Before / After Issue Diff</h2>
+        <div id="eval-diff-container">
+          <p class="muted">Run Repair, then click <strong>Run Evaluation</strong> to re-audit the patched isolated workspace and verify regressions.</p>
+        </div>
+        <h3 class="section-gap">Evaluation Stream</h3>
+        <ul id="eval-event-log" class="event-log" aria-live="polite"></ul>
       </div>
     </section>
 

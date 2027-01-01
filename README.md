@@ -15,26 +15,13 @@ Build an end-to-end, 6-agent pipeline in **Node.js + TypeScript** that explores 
 
 - [x] **5. Execution Harness, Telemetry & Observatory Agent** — Implemented in `src/types/telemetry.ts`, `src/harness/telemetry.ts`, `src/harness/runner.ts`, `src/harness/orchestrator.ts`, `src/agents/observatory.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with append-only `events.jsonl` logging, stage spans (`traces.json`), timeout/retry & Zod validation gates, automatic failure classification (`07-observatory-report.json` + `diagnosis.md`), optional local Ollama diagnosis, Observatory dashboard tab, and Vitest tests (`tests/harness.test.ts`).
 
-### What Has To Be Done Next
-- [ ] **6. Repair Agent** (bounded source-code patches via local Ollama + build check).
-- [ ] **7. Evaluator Agent** (before/after re-auditing, regression checks, final report).
-- [ ] **8. MCP Servers** (`a11y-browser` and `a11y-observatory` over `stdio`).
+- [x] **6. Repair Agent** — Implemented in `src/types/repair.ts`, `src/utils/diff.ts`, `src/agents/repair.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with isolated workspace copying (never mutates original target source files), deterministic bounded accessibility patches (labels, CSS focus outline, `alt`, generic link `aria-label`, modal `aria-modal`), optional local Ollama coder model patch generation with verbatim-match verification, standard `.patch` unified diffs, optional build verification command, CLI (`npm run repair -- <runId> [targetSrcDir]`), HTTP/SSE API (`/api/repair/:runId`), Repairs dashboard tab, and Vitest tests (`tests/repair.test.ts`).
 
-*(Note: `src/llm/ollamaClient.ts` for local Ollama `http://127.0.0.1:11434` with structured JSON output and offline fallback is already implemented and shared across upcoming agents.)*
+- [x] **7. Evaluator Agent** — Implemented in `src/types/evaluator.ts`, `src/agents/evaluator.ts`, `src/harness/orchestrator.ts`, `src/cli.ts`, `src/server.ts`, and `public/` with ephemeral static serving of `isolatedWorkspaceDir`, manifest origin rebasing, non-destructive re-auditing & re-simulation into `runs/<runId>/evaluation/`, deterministic before/after diffing (`resolved` / `persistent` / `regressed`), `06-evaluation-report.json` + `report.md`, CLI (`npm run evaluate -- <runId>`), HTTP/SSE API (`/api/evaluate/:runId`), Evaluation dashboard tab, full 6-agent LangGraph loop (when `--src` is supplied), and Vitest E2E tests (`tests/evaluator.test.ts`).
 
-### How to Build the Next Agent (6. Repair Agent)
-1. **Define repair contracts (`src/types/repair.ts`)**:
-   - Create `zod` schemas for `CodePatch` (`groupId`, `filePath`, `unifiedDiff`, `summary`, `applied`, `buildVerified`) and `RepairReport` (`05-repairs.json` + `.patch` files).
-2. **Add isolated workspace & diff utilities (`src/utils/diff.ts`)**:
-   - Copy or create an isolated git worktree of the target app so unreviewed patches never modify the main working tree.
-   - Generate and apply unified diffs cleanly (using `diff` or line-range replacement) and run the target app's build/typecheck command.
-3. **Implement the Repair Agent (`src/agents/repair.ts`)**:
-   - Read `runs/<runId>/04-root-causes.json` and the suspected source files.
-   - Use `OllamaClient` (`src/llm/ollamaClient.ts`) with a coding model (or deterministic rule-based HTML/ARIA fixes when offline) to generate minimal, bounded accessibility patches (labels, `alt`, `aria-*`, focus rings, semantic buttons).
-4. **Wire into CLI, Backend & Dashboard**:
-   - Add `npm run repair -- <runId> <targetSrcDir>` in `src/cli.ts` and `package.json`, plus `POST /api/repair/:runId` and a **Repairs** tab in `public/`.
-5. **Verify (`tests/repair.test.ts`)**:
-   - Test patch generation, isolated application, and build verification against a sample target directory.
+- [x] **8. MCP Servers** — Implemented in `src/mcp/a11yServer.ts` (`a11y-browser`: `crawl_site`, `audit_page_axe`, `run_keyboard_sim`, `test_modal_focus`, `run_pipeline`) and `src/mcp/observatoryServer.ts` (`a11y-observatory`: `list_runs`, `get_run_status`, `query_events`, `diagnose_failure`, `get_evaluation_report`) using `@modelcontextprotocol/sdk` over `stdio`, with `npm run mcp:a11y`, `npm run mcp:observatory`, and Vitest tests (`tests/mcp.test.ts`).
+
+All 8 roadmap stages are implemented and verified!
 
 ---
 
@@ -339,6 +326,58 @@ Start the server with `npm run dev` and open `http://127.0.0.1:4173`:
   - `POST /api/root-cause/:runId` (`202` started, `400` invalid ID/config, `404` missing audit & sim reports, `409` already running)
   - `GET /api/root-cause/:runId` (status and `RootCauseReport`)
   - `GET /api/root-cause/:runId/events` (SSE stream: `rc-started`, `rc-indexed`, `rc-clustered`, `rc-finished`)
+
+---
+
+## How to Run & Test (Repair Agent)
+
+### 1. Run via CLI
+After running Root-Cause Analysis (`runs/<runId>/04-root-causes.json`):
+```bash
+npm run repair -- <runId> [targetSrcDir]
+```
+Optional flags:
+- `--build "<cmd>"` — Run a build/typecheck command inside the isolated workspace after patching.
+- `--ai` — Enable local Ollama patch proposals (`OLLAMA_CODER_MODEL` or `OLLAMA_MODEL`) with deterministic fallback.
+- `--host <url>` / `--model <name>` / `--max-groups <n>` — Override defaults.
+
+### 2. Run via Dashboard & HTTP API
+- After running Root-Cause Analysis, open the **Repairs** tab, optionally set a **Target Source Directory** and **Build Check Command**, and click **Run Repair**.
+- Patches are written strictly to `runs/<runId>/isolated-workspace/` and `runs/<runId>/patches/*.patch` — your original source directory is never modified.
+- API endpoints: `POST /api/repair/:runId` (`202`/`400`/`404`/`409`), `GET /api/repair/:runId`, `GET /api/repair/:runId/events`.
+
+---
+
+## How to Run & Test (Evaluator Agent)
+
+### 1. Run via CLI
+After running Repair (`runs/<runId>/05-repairs.json`):
+```bash
+npm run evaluate -- <runId>
+```
+Optional flags:
+- `--url <targetUrl>` — Evaluate against an already-running server instead of serving `isolated-workspace/`.
+- `--src <dir>` — Serve a custom static directory.
+- `--no-sim` — Skip re-running User-Simulation Agent.
+- `--screenshots` — Capture post-repair screenshots.
+
+### 2. Full 6-Agent LangGraph Loop
+```bash
+npm run pipeline -- http://127.0.0.1:4173/demo-target --src ./examples/demo-app
+```
+When `--src` is supplied, LangGraph runs `crawler → auditor → simulator → rootCause → repair → evaluator → observatory` and outputs `06-evaluation-report.json` + `report.md`.
+
+---
+
+## How to Run & Test (MCP Servers)
+
+Start either MCP server over `stdio` for integration with Antigravity, Claude Desktop, or Cursor:
+```bash
+npm run mcp:a11y
+npm run mcp:observatory
+```
+- **`a11y-browser`** exposes: `crawl_site`, `audit_page_axe`, `run_keyboard_sim`, `test_modal_focus`, `run_pipeline`.
+- **`a11y-observatory`** exposes: `list_runs`, `get_run_status`, `query_events`, `diagnose_failure`, `get_evaluation_report`.
 
 ---
 

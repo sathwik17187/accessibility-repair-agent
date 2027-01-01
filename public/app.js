@@ -6,16 +6,22 @@ const exportBtn = document.getElementById('export-btn');
 const exportAuditBtn = document.getElementById('export-audit-btn');
 const exportSimBtn = document.getElementById('export-sim-btn');
 const exportRcBtn = document.getElementById('export-rc-btn');
+const exportRepairBtn = document.getElementById('export-repair-btn');
+const exportEvalBtn = document.getElementById('export-eval-btn');
 const statusBadge = document.getElementById('run-status-badge');
 
 const runAuditBtn = document.getElementById('run-audit-btn');
 const runSimBtn = document.getElementById('run-sim-btn');
 const runRcBtn = document.getElementById('run-rc-btn');
+const runRepairBtn = document.getElementById('run-repair-btn');
+const runEvalBtn = document.getElementById('run-eval-btn');
 const runObsBtn = document.getElementById('run-obs-btn');
 const auditAiToggle = document.getElementById('audit-ai-toggle');
 const auditStatusBadge = document.getElementById('audit-status-badge');
 const simStatusBadge = document.getElementById('sim-status-badge');
 const rcStatusBadge = document.getElementById('rc-status-badge');
+const repairStatusBadge = document.getElementById('repair-status-badge');
+const evalStatusBadge = document.getElementById('eval-status-badge');
 const obsStatusBadge = document.getElementById('obs-status-badge');
 
 const kpiRoutes = document.getElementById('kpi-routes');
@@ -39,15 +45,47 @@ const modeTabCrawl = document.getElementById('mode-tab-crawl');
 const modeTabAudit = document.getElementById('mode-tab-audit');
 const modeTabSim = document.getElementById('mode-tab-sim');
 const modeTabRc = document.getElementById('mode-tab-rc');
+const modeTabRepair = document.getElementById('mode-tab-repair');
+const modeTabEval = document.getElementById('mode-tab-eval');
 const modeTabObs = document.getElementById('mode-tab-obs');
 const workspaceCrawl = document.getElementById('workspace-crawl');
 const workspaceAudit = document.getElementById('workspace-audit');
 const workspaceSim = document.getElementById('workspace-sim');
 const workspaceRc = document.getElementById('workspace-rc');
+const workspaceRepair = document.getElementById('workspace-repair');
+const workspaceEval = document.getElementById('workspace-eval');
 const workspaceObs = document.getElementById('workspace-obs');
 const auditTabCount = document.getElementById('audit-tab-count');
 const simTabCount = document.getElementById('sim-tab-count');
 const rcTabCount = document.getElementById('rc-tab-count');
+const repairTabCount = document.getElementById('repair-tab-count');
+
+const evalStatusVal = document.getElementById('eval-status-val');
+const evalBeforeAfter = document.getElementById('eval-before-after');
+const evalResolved = document.getElementById('eval-resolved');
+const evalPersistent = document.getElementById('eval-persistent');
+const evalRegressed = document.getElementById('eval-regressed');
+const evalRate = document.getElementById('eval-rate');
+const evalDiffContainer = document.getElementById('eval-diff-container');
+const evalEventLogEl = document.getElementById('eval-event-log');
+
+const repairSrcDirInput = document.getElementById('repair-src-dir');
+const repairBuildCmdInput = document.getElementById('repair-build-cmd');
+const repairCountTotal = document.getElementById('repair-count-total');
+const repairCountApplied = document.getElementById('repair-count-applied');
+const repairCountSkipped = document.getElementById('repair-count-skipped');
+const repairCountAi = document.getElementById('repair-count-ai');
+const repairBuildStatus = document.getElementById('repair-build-status');
+const repairReportStatus = document.getElementById('repair-report-status');
+const repairListEl = document.getElementById('repair-list');
+const repairEventLogEl = document.getElementById('repair-event-log');
+const repairDetailEmpty = document.getElementById('repair-detail-empty');
+const repairDetailContent = document.getElementById('repair-detail-content');
+const repairDetailTitle = document.getElementById('repair-detail-title');
+const repairDetailMeta = document.getElementById('repair-detail-meta');
+const repairDetailBadge = document.getElementById('repair-detail-badge');
+const repairDetailSummary = document.getElementById('repair-detail-summary');
+const repairDetailDiff = document.getElementById('repair-detail-diff');
 
 const rcSrcDirInput = document.getElementById('rc-src-dir');
 const rcSeverityFilter = document.getElementById('rc-severity-filter');
@@ -123,13 +161,18 @@ let currentManifest = null;
 let currentAuditReport = null;
 let currentSimReport = null;
 let currentRcReport = null;
+let currentRepairReport = null;
+let currentEvalReport = null;
 let selectedUrl = null;
 let selectedFindingId = null;
 let selectedRcGroupId = null;
+let selectedPatchId = null;
 let activeEventSource = null;
 let activeAuditEventSource = null;
 let activeSimEventSource = null;
 let activeRcEventSource = null;
+let activeRepairEventSource = null;
+let activeEvalEventSource = null;
 
 function setBadge(el, text, variant) {
   el.textContent = text;
@@ -168,6 +211,8 @@ function switchWorkspaceMode(mode) {
   const isAudit = mode === 'audit';
   const isSim = mode === 'sim';
   const isRc = mode === 'rc';
+  const isRepair = mode === 'repair';
+  const isEval = mode === 'eval';
   const isObs = mode === 'obs';
 
   modeTabCrawl.classList.toggle('active', isCrawl);
@@ -185,6 +230,14 @@ function switchWorkspaceMode(mode) {
   modeTabRc.classList.toggle('active', isRc);
   modeTabRc.setAttribute('aria-selected', String(isRc));
   workspaceRc.classList.toggle('hidden', !isRc);
+
+  modeTabRepair.classList.toggle('active', isRepair);
+  modeTabRepair.setAttribute('aria-selected', String(isRepair));
+  workspaceRepair.classList.toggle('hidden', !isRepair);
+
+  modeTabEval.classList.toggle('active', isEval);
+  modeTabEval.setAttribute('aria-selected', String(isEval));
+  workspaceEval.classList.toggle('hidden', !isEval);
 
   modeTabObs.classList.toggle('active', isObs);
   modeTabObs.setAttribute('aria-selected', String(isObs));
@@ -658,12 +711,16 @@ modeTabCrawl.addEventListener('click', () => switchWorkspaceMode('crawl'));
 modeTabAudit.addEventListener('click', () => switchWorkspaceMode('audit'));
 modeTabSim.addEventListener('click', () => switchWorkspaceMode('sim'));
 modeTabRc.addEventListener('click', () => switchWorkspaceMode('rc'));
+modeTabRepair.addEventListener('click', () => switchWorkspaceMode('repair'));
+modeTabEval.addEventListener('click', () => switchWorkspaceMode('eval'));
 modeTabObs.addEventListener('click', () => switchWorkspaceMode('obs'));
 setupKeyboardTablist('.main-mode-tabs', (tab) => {
   if (tab === modeTabCrawl) switchWorkspaceMode('crawl');
   else if (tab === modeTabAudit) switchWorkspaceMode('audit');
   else if (tab === modeTabSim) switchWorkspaceMode('sim');
   else if (tab === modeTabRc) switchWorkspaceMode('rc');
+  else if (tab === modeTabRepair) switchWorkspaceMode('repair');
+  else if (tab === modeTabEval) switchWorkspaceMode('eval');
   else switchWorkspaceMode('obs');
 });
 
@@ -1230,6 +1287,7 @@ function renderRootCauseReport(report) {
   rcCountFiles.textContent = String(report.inputs.filesIndexed);
   rcReportStatus.textContent = report.status;
   exportRcBtn.disabled = false;
+  runRepairBtn.disabled = false;
   renderRootCauseGroupList();
 }
 
@@ -1514,6 +1572,7 @@ runPipelineBtn.addEventListener('click', async () => {
     if (res?.rootCauseReport) {
       renderRootCauseReport(res.rootCauseReport);
       setBadge(rcStatusBadge, 'RC Complete', 'ok');
+      runRepairBtn.disabled = false;
     } else {
       setBadge(rcStatusBadge, 'RC Skipped', 'warn');
     }
@@ -1542,5 +1601,270 @@ runPipelineBtn.addEventListener('click', async () => {
   } finally {
     runPipelineBtn.disabled = false;
     startBtn.disabled = false;
+  }
+});
+
+// --- Repair Agent UI ---
+function renderRepairReport(report) {
+  currentRepairReport = report;
+  repairTabCount.textContent = String(report.summary.patchesApplied);
+  repairCountTotal.textContent = String(report.summary.totalGroups);
+  repairCountApplied.textContent = String(report.summary.patchesApplied);
+  repairCountSkipped.textContent = String(report.summary.skippedGroups);
+  repairCountAi.textContent = String(report.aiReview.usedForPatches);
+  repairBuildStatus.textContent =
+    report.buildPassed === null ? 'Not run' : report.buildPassed ? 'Passed' : 'Failed';
+  repairReportStatus.textContent = report.status;
+  exportRepairBtn.disabled = false;
+  runEvalBtn.disabled = false;
+
+  clearElement(repairListEl);
+  if (report.patches.length === 0) {
+    repairListEl.appendChild(makeEl('li', 'empty-state', 'No patches generated.'));
+    repairDetailContent.classList.add('hidden');
+    repairDetailEmpty.classList.remove('hidden');
+    return;
+  }
+
+  for (const p of report.patches) {
+    const li = document.createElement('li');
+    const btn = makeEl('button', `route-item ${p.id === selectedPatchId ? 'active' : ''}`);
+    btn.type = 'button';
+
+    const top = makeEl('div', 'route-item-top');
+    top.appendChild(makeEl('span', '', p.groupTitle));
+    top.appendChild(makeEl('span', `badge ${p.applied ? 'badge-ok' : 'badge-warn'}`, p.strategy));
+
+    const sub = makeEl('div', 'route-item-sub', p.filePath || p.reason || 'unmapped');
+    btn.append(top, sub);
+    btn.addEventListener('click', () => {
+      selectedPatchId = p.id;
+      renderRepairDetail(p);
+      renderRepairReport(report);
+    });
+    li.appendChild(btn);
+    repairListEl.appendChild(li);
+  }
+
+  const active = report.patches.find((p) => p.id === selectedPatchId) || report.patches[0];
+  if (active) {
+    selectedPatchId = active.id;
+    renderRepairDetail(active);
+  }
+}
+
+function renderRepairDetail(p) {
+  repairDetailEmpty.classList.add('hidden');
+  repairDetailContent.classList.remove('hidden');
+  repairDetailTitle.textContent = p.groupTitle;
+  repairDetailMeta.textContent = `${p.id} · ${p.filePath || 'no file'} · applied: ${p.applied} · buildVerified: ${p.buildVerified ?? 'n/a'}`;
+  setBadge(repairDetailBadge, p.strategy, p.applied ? 'ok' : 'warn');
+  repairDetailSummary.textContent = p.summary;
+  repairDetailDiff.textContent = p.unifiedDiff || '(No diff generated for this group.)';
+}
+
+exportRepairBtn.addEventListener('click', () => {
+  if (!currentRepairReport) return;
+  const blob = new Blob([JSON.stringify(currentRepairReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${currentRepairReport.runId}-05-repairs.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+runRepairBtn.addEventListener('click', async () => {
+  if (!currentManifest && !currentRcReport) return;
+  if (activeRepairEventSource) {
+    activeRepairEventSource.close();
+    activeRepairEventSource = null;
+  }
+
+  const runId = currentRcReport?.runId || currentManifest?.runId;
+  runRepairBtn.disabled = true;
+  exportRepairBtn.disabled = true;
+  selectedPatchId = null;
+  clearElement(repairEventLogEl);
+  setBadge(repairStatusBadge, 'Patching…', 'running');
+  switchWorkspaceMode('repair');
+
+  const body = { enableAi: auditAiToggle.checked };
+  const srcDir = repairSrcDirInput.value.trim() || rcSrcDirInput.value.trim();
+  const buildCmd = repairBuildCmdInput.value.trim();
+  if (srcDir) body.targetSrcDir = srcDir;
+  if (buildCmd) body.buildCommand = buildCmd;
+
+  try {
+    const res = await fetch(`/api/repair/${encodeURIComponent(runId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data.error || `Repair failed to start (HTTP ${res.status})`);
+    }
+
+    appendLog(repairEventLogEl, `Started repair for ${runId}`);
+    const es = new EventSource(`/api/repair/${encodeURIComponent(runId)}/events`);
+    activeRepairEventSource = es;
+
+    es.addEventListener('repair-group-processed', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(repairEventLogEl, `${msg.groupId}: ${msg.strategy} (applied=${msg.applied})`);
+    });
+
+    es.addEventListener('repair-build-checked', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(repairEventLogEl, `Build check "${msg.command}": ${msg.passed ? 'PASSED' : 'FAILED'}`);
+    });
+
+    es.addEventListener('repair-finished', (ev) => {
+      const msg = JSON.parse(ev.data);
+      renderRepairReport(msg.report);
+      setBadge(
+        repairStatusBadge,
+        msg.status === 'complete' ? 'Repair Complete' : msg.status === 'partial' ? 'Repair Partial' : 'Repair Failed',
+        msg.status === 'complete' ? 'ok' : msg.status === 'partial' ? 'warn' : 'err'
+      );
+      runRepairBtn.disabled = false;
+      appendLog(repairEventLogEl, `Repair finished (${msg.report.summary.patchesApplied} patches applied)`);
+      es.close();
+      activeRepairEventSource = null;
+    });
+
+    es.onerror = () => {
+      if (repairStatusBadge.textContent === 'Patching…') {
+        setBadge(repairStatusBadge, 'Repair Disconnected', 'warn');
+        runRepairBtn.disabled = false;
+      }
+      es.close();
+    };
+  } catch (err) {
+    setBadge(repairStatusBadge, 'Repair Failed', 'err');
+    runRepairBtn.disabled = false;
+    appendLog(repairEventLogEl, `Failed: ${err.message}`);
+  }
+});
+
+// --- Evaluator Agent UI ---
+function renderEvaluationReport(report) {
+  currentEvalReport = report;
+  evalStatusVal.textContent = report.status;
+  const beforeTotal = report.baseline.auditFindingsCount + report.baseline.simulationIssuesCount;
+  const afterTotal = report.after.auditFindingsCount + report.after.simulationIssuesCount;
+  evalBeforeAfter.textContent = `${beforeTotal} → ${afterTotal}`;
+  evalResolved.textContent = String(report.metrics.auditResolvedCount + report.metrics.simResolvedCount);
+  evalPersistent.textContent = String(report.metrics.auditPersistentCount + report.metrics.simPersistentCount);
+  evalRegressed.textContent = String(report.metrics.auditRegressedCount + report.metrics.simRegressedCount);
+  evalRate.textContent = `${(report.metrics.resolutionRate * 100).toFixed(1)}%`;
+  exportEvalBtn.disabled = false;
+
+  clearElement(evalDiffContainer);
+  if (report.diff.entries.length === 0) {
+    evalDiffContainer.appendChild(makeEl('p', 'muted', 'No baseline or post-repair findings to diff.'));
+    return;
+  }
+
+  const table = document.createElement('table');
+  const thead = document.createElement('thead');
+  const hRow = document.createElement('tr');
+  for (const col of ['Outcome', 'Source', 'Severity', 'Rule / Category', 'Route', 'Selector']) {
+    hRow.appendChild(makeEl('th', '', col));
+  }
+  thead.appendChild(hRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement('tbody');
+  for (const entry of report.diff.entries) {
+    const tr = document.createElement('tr');
+    const outTd = document.createElement('td');
+    const variant = entry.outcome === 'resolved' ? 'ok' : entry.outcome === 'regressed' ? 'err' : 'warn';
+    outTd.appendChild(makeEl('span', `badge badge-${variant}`, entry.outcome));
+    tr.append(
+      outTd,
+      makeEl('td', '', entry.source),
+      makeEl('td', '', entry.severity),
+      makeEl('td', '', entry.ruleOrCategory),
+      makeEl('td', '', entry.routePath),
+      makeEl('td', '', entry.selector)
+    );
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  evalDiffContainer.appendChild(table);
+}
+
+exportEvalBtn.addEventListener('click', () => {
+  if (!currentEvalReport) return;
+  const blob = new Blob([JSON.stringify(currentEvalReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${currentEvalReport.runId}-06-evaluation-report.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+runEvalBtn.addEventListener('click', async () => {
+  const runId = currentRepairReport?.runId || currentManifest?.runId;
+  if (!runId) return;
+  if (activeEvalEventSource) {
+    activeEvalEventSource.close();
+    activeEvalEventSource = null;
+  }
+
+  runEvalBtn.disabled = true;
+  exportEvalBtn.disabled = true;
+  clearElement(evalEventLogEl);
+  setBadge(evalStatusBadge, 'Evaluating…', 'running');
+  switchWorkspaceMode('eval');
+
+  try {
+    const res = await fetch(`/api/evaluate/${encodeURIComponent(runId)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Evaluation failed (HTTP ${res.status})`);
+
+    appendLog(evalEventLogEl, `Started evaluation for ${runId}`);
+    const es = new EventSource(`/api/evaluate/${encodeURIComponent(runId)}/events`);
+    activeEvalEventSource = es;
+
+    es.addEventListener('eval-serving', (ev) => {
+      const msg = JSON.parse(ev.data);
+      appendLog(evalEventLogEl, `Serving patched workspace at ${msg.servedUrl}`);
+    });
+    es.addEventListener('eval-auditing', () => {
+      appendLog(evalEventLogEl, 'Re-running Auditor...');
+    });
+    es.addEventListener('eval-simulating', () => {
+      appendLog(evalEventLogEl, 'Re-running Simulator...');
+    });
+    es.addEventListener('eval-finished', (ev) => {
+      const msg = JSON.parse(ev.data);
+      renderEvaluationReport(msg.report);
+      const variant =
+        msg.status === 'improved' ? 'ok' : msg.status === 'regressed' || msg.status === 'failed' ? 'err' : 'warn';
+      setBadge(evalStatusBadge, `Eval ${msg.status}`, variant);
+      runEvalBtn.disabled = false;
+      appendLog(evalEventLogEl, `Evaluation finished (${msg.status})`);
+      es.close();
+      activeEvalEventSource = null;
+    });
+    es.onerror = () => {
+      if (evalStatusBadge.textContent === 'Evaluating…') {
+        setBadge(evalStatusBadge, 'Eval Disconnected', 'warn');
+        runEvalBtn.disabled = false;
+      }
+      es.close();
+    };
+  } catch (err) {
+    setBadge(evalStatusBadge, 'Eval Failed', 'err');
+    runEvalBtn.disabled = false;
+    appendLog(evalEventLogEl, `Failed: ${err.message}`);
   }
 });

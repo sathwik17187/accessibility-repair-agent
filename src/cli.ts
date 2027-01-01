@@ -4,6 +4,8 @@ import { CrawlerAgent } from './agents/crawler.js';
 import { runAudit } from './agents/auditor.js';
 import { runSimulation } from './agents/simulator.js';
 import { runRootCauseAnalysis } from './agents/rootCause.js';
+import { runRepairAgent } from './agents/repair.js';
+import { runEvaluator } from './agents/evaluator.js';
 import { runObservatory } from './agents/observatory.js';
 import { runPipeline } from './harness/orchestrator.js';
 import { isValidRunId } from './types/auditor.js';
@@ -369,6 +371,131 @@ async function runPipelineCommand(args: string[]) {
   console.log(`Diagnosis: ${path.resolve('runs', result.runId, 'diagnosis.md')}`);
 }
 
+async function runRepairCommand(args: string[]) {
+  const runId = args[0];
+  if (!runId) {
+    console.error(
+      'Usage: npm run repair -- <runId> [targetSrcDir] [--build "<cmd>"] [--ai] [--host <url>] [--model <name>] [--max-groups <n>]'
+    );
+    process.exit(1);
+  }
+  if (!isValidRunId(runId)) {
+    console.error(`Invalid run ID "${runId}".`);
+    process.exit(1);
+  }
+
+  let targetSrcDir: string | undefined;
+  let buildCommand: string | undefined;
+  let enableAi = process.env.REPAIR_AI_ENABLED === 'true';
+  let ollamaHost: string | undefined;
+  let ollamaModel: string | undefined;
+  let maxGroups: number | undefined;
+
+  for (let i = 1; i < args.length; i++) {
+    const token = args[i];
+    if (token === '--ai') enableAi = true;
+    else if (token === '--no-ai') enableAi = false;
+    else if (token === '--build' && args[i + 1]) buildCommand = args[++i];
+    else if (token === '--host' && args[i + 1]) ollamaHost = args[++i];
+    else if (token === '--model' && args[i + 1]) ollamaModel = args[++i];
+    else if (token === '--max-groups' && args[i + 1]) maxGroups = Number(args[++i]);
+    else if (!token.startsWith('--') && !targetSrcDir) targetSrcDir = token;
+    else {
+      console.error(`Unknown argument: ${token}`);
+      process.exit(1);
+    }
+  }
+
+  const report = await runRepairAgent(runId, {
+    config: {
+      enableAi,
+      ...(targetSrcDir ? { targetSrcDir } : {}),
+      ...(buildCommand ? { buildCommand } : {}),
+      ...(ollamaHost ? { ollamaHost } : {}),
+      ...(ollamaModel ? { ollamaModel } : {}),
+      ...(maxGroups !== undefined ? { maxGroups } : {}),
+    },
+    onEvent: (event) => {
+      if (event.type === 'repair-started') {
+        console.log(`[repair-started] runId=${event.runId} groups=${event.totalGroups}`);
+      } else if (event.type === 'repair-group-processed') {
+        console.log(
+          `[repair-group] ${event.groupId} strategy=${event.strategy} applied=${event.applied}`
+        );
+      } else if (event.type === 'repair-build-checked') {
+        console.log(`[repair-build] command="${event.command}" passed=${event.passed}`);
+      } else if (event.type === 'repair-finished') {
+        console.log(`[repair-finished] status=${event.status}`);
+      }
+    },
+  });
+
+  const outPath = path.resolve('runs', runId, '05-repairs.json');
+  console.log(`\nRepair finished with status: ${report.status}`);
+  console.log(
+    `Patches applied: ${report.summary.patchesApplied}/${report.summary.totalGroups} (skipped=${report.summary.skippedGroups}, buildVerified=${report.summary.buildVerified})`
+  );
+  console.log(`Isolated workspace: ${report.isolatedWorkspaceDir}`);
+  console.log(`Report written to: ${outPath}`);
+}
+
+async function runEvaluateCommand(args: string[]) {
+  const runId = args[0];
+  if (!runId) {
+    console.error('Usage: npm run evaluate -- <runId> [--url <targetUrl>] [--src <dir>] [--no-sim] [--screenshots]');
+    process.exit(1);
+  }
+  if (!isValidRunId(runId)) {
+    console.error(`Invalid run ID "${runId}".`);
+    process.exit(1);
+  }
+
+  let targetUrl: string | undefined;
+  let staticDir: string | undefined;
+  let runSimulation = true;
+  let captureScreenshots = false;
+
+  for (let i = 1; i < args.length; i++) {
+    const flag = args[i];
+    if (flag === '--url' && args[i + 1]) targetUrl = args[++i];
+    else if (flag === '--src' && args[i + 1]) staticDir = args[++i];
+    else if (flag === '--no-sim') runSimulation = false;
+    else if (flag === '--screenshots') captureScreenshots = true;
+    else {
+      console.error(`Unknown argument: ${flag}`);
+      process.exit(1);
+    }
+  }
+
+  const report = await runEvaluator(runId, {
+    config: {
+      ...(targetUrl ? { targetUrl } : {}),
+      ...(staticDir ? { staticDir } : {}),
+      runSimulation,
+      captureScreenshots,
+    },
+    onEvent: (event) => {
+      if (event.type === 'eval-started') console.log(`[eval-started] runId=${event.runId}`);
+      else if (event.type === 'eval-serving') console.log(`[eval-serving] ${event.servedUrl}`);
+      else if (event.type === 'eval-auditing') console.log('[eval-auditing] Re-running Auditor...');
+      else if (event.type === 'eval-simulating') console.log('[eval-simulating] Re-running Simulator...');
+      else if (event.type === 'eval-finished') console.log(`[eval-finished] status=${event.status}`);
+    },
+  });
+
+  console.log(`\nEvaluation finished with status: ${report.status}`);
+  console.log(
+    `Audit: ${report.baseline.auditFindingsCount} -> ${report.after.auditFindingsCount} (resolved=${report.metrics.auditResolvedCount}, persistent=${report.metrics.auditPersistentCount}, regressed=${report.metrics.auditRegressedCount})`
+  );
+  console.log(
+    `Sim: ${report.baseline.simulationIssuesCount} -> ${report.after.simulationIssuesCount} (resolved=${report.metrics.simResolvedCount}, persistent=${report.metrics.simPersistentCount}, regressed=${report.metrics.simRegressedCount})`
+  );
+  console.log(`Resolution rate: ${(report.metrics.resolutionRate * 100).toFixed(1)}%`);
+  console.log(`Report JSON: ${path.resolve('runs', runId, '06-evaluation-report.json')}`);
+  console.log(`Report MD:   ${path.resolve('runs', runId, 'report.md')}`);
+  console.log(report.disclaimer);
+}
+
 async function main() {
   const args = process.argv.slice(2);
   if (args[0] === 'audit') {
@@ -377,6 +504,10 @@ async function main() {
     await runSimulateCommand(args.slice(1));
   } else if (args[0] === 'root-cause') {
     await runRootCauseCommand(args.slice(1));
+  } else if (args[0] === 'repair') {
+    await runRepairCommand(args.slice(1));
+  } else if (args[0] === 'evaluate') {
+    await runEvaluateCommand(args.slice(1));
   } else if (args[0] === 'observe') {
     await runObserveCommand(args.slice(1));
   } else if (args[0] === 'pipeline') {
