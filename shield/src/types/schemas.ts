@@ -69,3 +69,54 @@ export const PatchGateReportSchema = z.object({
 });
 
 export type PatchGateReport = z.infer<typeof PatchGateReportSchema>;
+
+export const SecuritySeveritySchema = z.enum(['critical', 'high', 'medium', 'low', 'info']);
+export type SecuritySeverity = z.infer<typeof SecuritySeveritySchema>;
+
+export const SecurityCategorySchema = z.enum([
+  'headers',
+  'cookies',
+  'mixed-content',
+  'sri',
+  'unsafe-link',
+  'inline-sink',
+  'exposed-secret',
+  'fetch-error',
+]);
+export type SecurityCategory = z.infer<typeof SecurityCategorySchema>;
+
+export const SecurityFindingSchema = z.object({
+  id: z.string(),
+  url: z.string(),
+  ruleId: z.string(),
+  category: SecurityCategorySchema,
+  severity: SecuritySeveritySchema,
+  title: z.string(),
+  evidence: z.string().max(500),
+  remediation: z.string(),
+});
+
+export type SecurityFinding = z.infer<typeof SecurityFindingSchema>;
+
+export const SecurityAuditReportSchema = z.object({
+  schemaVersion: z.literal('1.0'),
+  scanId: z.string(),
+  generatedAt: z.string(),
+  urlsPlanned: z.number().int().min(0),
+  urlsScanned: z.number().int().min(0),
+  skipped: z.array(
+    z.object({
+      url: z.string(),
+      reason: z.string(),
+    })
+  ),
+  summary: z.object({
+    totalFindings: z.number().int().min(0),
+    bySeverity: z.record(z.string(), z.number().int().min(0)),
+    byCategory: z.record(z.string(), z.number().int().min(0)),
+  }),
+  findings: z.array(SecurityFindingSchema),
+  disclaimer: z.string(),
+});
+
+export type SecurityAuditReport = z.infer<typeof SecurityAuditReportSchema>;
