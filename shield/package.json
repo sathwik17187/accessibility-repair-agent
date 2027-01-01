@@ -1,0 +1,20 @@
+{
+  "name": "shield-cybersecurity-pipeline",
+  "version": "0.1.0",
+  "description": "Standalone cybersecurity pipeline (separate from Accessibility Agents).",
+  "type": "module",
+  "main": "dist/cli.js",
+  "scripts": {
+    "build": "tsc",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "tsx": "^4.19.3",
+    "typescript": "^5.7.3",
+    "vitest": "^3.0.7"
+  }
+}
