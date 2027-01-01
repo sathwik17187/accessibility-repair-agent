@@ -647,3 +647,81 @@ code {
     grid-template-columns: 1fr;
   }
 }
+
+.path-picker {
+  padding: 0.9rem 1.25rem;
+}
+
+.path-picker-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+
+.path-picker-header h2 {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.path-picker-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.75rem;
+}
+
+.path-card {
+  text-align: left;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.75rem 1rem;
+  color: var(--text);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.path-card span {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.path-card:hover {
+  border-color: var(--accent);
+}
+
+.path-card.active {
+  background: var(--surface-2);
+  border-color: var(--accent-hover);
+  box-shadow: 0 0 0 1px var(--accent-hover);
+}
+
+.shield-source-row {
+  display: grid;
+  grid-template-columns: 240px 1fr;
+  gap: 0.75rem;
+}
+
+textarea,
+select,
+input[type="text"] {
+  width: 100%;
+  padding: 0.55rem 0.75rem;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  font-size: 0.88rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+@media (max-width: 768px) {
+  .path-picker-grid,
+  .shield-source-row {
+    grid-template-columns: 1fr;
+  }
+}

@@ -11,8 +11,8 @@
     <div class="brand">
       <span class="brand-dot" aria-hidden="true"></span>
       <div>
-        <h1>Crawler Agent &amp; Auditor</h1>
-        <p class="subtitle">Route discovery, page-state replay, axe-core &amp; custom accessibility auditing</p>
+        <h1 id="app-main-title">Accessibility Agents &amp; Shield Security</h1>
+        <p id="app-main-subtitle" class="subtitle">Choose your path: Accessibility Agents pipeline or standalone Shield Cybersecurity</p>
       </div>
     </div>
     <div class="topbar-actions">
@@ -27,6 +27,24 @@
   </header>
 
   <main class="container">
+    <section class="path-picker card" aria-label="Choose Pipeline Path">
+      <div class="path-picker-header">
+        <h2>Choose Your Path</h2>
+        <span class="muted">Separate pipelines &amp; outputs (<code>runs/</code> vs <code>shield/runs/</code>)</span>
+      </div>
+      <div class="path-picker-grid">
+        <button id="pick-agents-btn" class="path-card active" type="button" aria-pressed="true">
+          <strong>Accessibility Agents</strong>
+          <span>Crawler, Auditor, Simulator, Root-Cause, Repair, Evaluator &amp; Observatory</span>
+        </button>
+        <button id="pick-shield-btn" class="path-card" type="button" aria-pressed="false">
+          <strong>Cybersecurity (Shield)</strong>
+          <span>Standalone Patch Security Gate, Private-Data Redaction &amp; Tamper-Evident Audit Log</span>
+        </button>
+      </div>
+    </section>
+
+    <div id="agents-experience">
     <section class="card config-panel" aria-label="Crawl Configuration">
       <form id="crawl-form" class="config-grid">
         <div class="field field-url">
@@ -636,6 +654,90 @@
         <ul id="obs-events-log" class="event-log"></ul>
       </div>
     </section>
+    </div>
+
+    <div id="shield-experience" class="hidden" aria-label="Shield Cybersecurity Workspace">
+      <section class="card config-panel" aria-label="Shield Patch Security Gate">
+        <div class="inspector-header" style="margin-bottom: 0.75rem;">
+          <div>
+            <h2>Patch Security Gate (Phase 1)</h2>
+            <p class="muted">Scans patches for XSS sinks, eval, traversal, sensitive file edits, and oversized diffs before applying. Outputs to <code>shield/runs/&lt;scanId&gt;/</code>.</p>
+          </div>
+          <span id="shield-status-badge" class="badge badge-idle">Shield Idle</span>
+        </div>
+
+        <form id="shield-form" class="meta-lists">
+          <div class="shield-source-row">
+            <div class="field">
+              <label for="shield-input-mode">Patch Source</label>
+              <select id="shield-input-mode">
+                <option value="paste">Paste Patch / Diff</option>
+                <option value="path">Local Patch File or Folder</option>
+                <option value="from-run">Import from Agent Run ID (Read-Only)</option>
+              </select>
+            </div>
+            <div id="shield-path-wrap" class="field hidden">
+              <label for="shield-patches-path">Patch File or Directory Path</label>
+              <input id="shield-patches-path" type="text" placeholder="e.g. ./patches or ./fix.patch" />
+            </div>
+            <div id="shield-run-wrap" class="field hidden">
+              <label for="shield-from-run">Agent Run ID (Read-Only Import)</label>
+              <input id="shield-from-run" type="text" placeholder="e.g. crawl-1798475608555" />
+            </div>
+          </div>
+
+          <div id="shield-paste-wrap" class="field">
+            <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; flex-wrap: wrap;">
+              <label for="shield-patch-text">Unified Diff / Patch Content</label>
+              <div style="display: flex; gap: 0.4rem;">
+                <button id="shield-sample-safe" class="btn btn-ghost" type="button">Load Safe Patch</button>
+                <button id="shield-sample-bad" class="btn btn-ghost" type="button">Load Malicious Patch</button>
+              </div>
+            </div>
+            <textarea id="shield-patch-text" rows="7" placeholder="--- a/index.html&#10;+++ b/index.html&#10;+<label for=&quot;email&quot;>Email</label>"></textarea>
+          </div>
+
+          <div style="display: flex; justify-content: flex-end; gap: 0.5rem;">
+            <button id="shield-export-btn" class="btn btn-secondary" type="button" disabled>Export Shield JSON</button>
+            <button id="shield-run-btn" class="btn btn-primary" type="submit">Run Patch Gate</button>
+          </div>
+        </form>
+      </section>
+
+      <section class="kpi-grid" aria-label="Shield Patch Gate Summary" style="margin-top: 1rem;">
+        <div class="kpi card">
+          <span class="kpi-label">Overall Decision</span>
+          <strong id="shield-kpi-decision" class="kpi-value">—</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Total Patches</span>
+          <strong id="shield-kpi-total" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Approved</span>
+          <strong id="shield-kpi-approved" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Review</span>
+          <strong id="shield-kpi-review" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Blocked</span>
+          <strong id="shield-kpi-blocked" class="kpi-value">0</strong>
+        </div>
+        <div class="kpi card">
+          <span class="kpi-label">Audit Log Chain</span>
+          <strong id="shield-kpi-auditlog" class="kpi-value">—</strong>
+        </div>
+      </section>
+
+      <section class="card" style="padding: 1rem; margin-top: 1rem;" aria-label="Shield Patch Evaluation Results">
+        <h2 style="margin-top: 0;">Patch Evaluation Results</h2>
+        <div id="shield-results">
+          <p class="muted">Run the Patch Security Gate above to inspect decisions, matched rules, and redacted evidence.</p>
+        </div>
+      </section>
+    </div>
   </main>
 
   <script type="module" src="/app.js"></script>

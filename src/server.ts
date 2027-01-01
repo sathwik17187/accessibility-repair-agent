@@ -1463,6 +1463,104 @@ export function createServer() {
       return;
     }
 
+    // --- Standalone Shield Cybersecurity API (isolated from Agents) ---
+    if (req.method === 'POST' && pathname === '/api/shield/patch-gate') {
+      try {
+        const rawBody = await readBody(req);
+        const body = JSON.parse(rawBody || '{}') as {
+          patchesPath?: string;
+          fromRunId?: string;
+          patchContent?: string;
+          patchName?: string;
+          oversizedThreshold?: number;
+        };
+
+        const shieldRunsDir = path.join(ROOT_DIR, 'shield', 'runs');
+        const ext = import.meta.url.endsWith('.ts') ? 'src' : 'dist';
+        const patchGateModPath = path.join(ROOT_DIR, 'shield', ext, 'security', 'patchGate.js');
+        const auditLogModPath = path.join(ROOT_DIR, 'shield', ext, 'core', 'auditLog.js');
+        const { pathToFileURL } = await import('node:url');
+
+        const patchGateMod = (await import(pathToFileURL(patchGateModPath).href)) as {
+          runPatchGate: (opts: Record<string, unknown>) => Promise<{ scanId: string }>;
+        };
+        const auditLogMod = (await import(pathToFileURL(auditLogModPath).href)) as {
+          verifyAuditLog: (logPath: string) => Promise<unknown>;
+        };
+
+        const opts: Record<string, unknown> = {
+          runsDir: shieldRunsDir,
+          ...(typeof body.oversizedThreshold === 'number'
+            ? { oversizedThreshold: body.oversizedThreshold }
+            : {}),
+        };
+
+        if (typeof body.patchContent === 'string' && body.patchContent.trim()) {
+          opts.patches = [
+            {
+              filePath: body.patchName?.trim() || 'pasted.patch',
+              content: body.patchContent,
+            },
+          ];
+        } else if (typeof body.fromRunId === 'string' && body.fromRunId.trim()) {
+          if (!isValidRunId(body.fromRunId.trim())) {
+            sendJson(res, 400, { error: `Invalid run ID "${body.fromRunId}".` });
+            return;
+          }
+          opts.fromRunId = body.fromRunId.trim();
+          opts.agentRunsDir = RUNS_DIR;
+        } else if (typeof body.patchesPath === 'string' && body.patchesPath.trim()) {
+          opts.patchesPath = body.patchesPath.trim();
+        } else {
+          sendJson(res, 400, {
+            error: 'Provide patchContent, patchesPath, or fromRunId.',
+          });
+          return;
+        }
+
+        const report = await patchGateMod.runPatchGate(opts);
+        const auditLogVerification = await auditLogMod.verifyAuditLog(
+          path.join(shieldRunsDir, report.scanId, 'audit.jsonl')
+        );
+
+        sendJson(res, 200, { report, auditLogVerification });
+      } catch (err) {
+        sendJson(res, 400, {
+          error: err instanceof Error ? err.message : 'Shield patch gate failed',
+        });
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && pathname === '/api/shield/runs') {
+      try {
+        const shieldRunsDir = path.join(ROOT_DIR, 'shield', 'runs');
+        const entries = await fs.readdir(shieldRunsDir, { withFileTypes: true }).catch(() => []);
+        const scans: Array<{ scanId: string; summary?: unknown; overallDecision?: string }> = [];
+        for (const entry of entries) {
+          if (!entry.isDirectory()) continue;
+          const gatePath = path.join(shieldRunsDir, entry.name, 's1-patch-gate.json');
+          try {
+            const raw = await fs.readFile(gatePath, 'utf8');
+            const parsed = JSON.parse(raw) as { summary?: unknown; overallDecision?: string };
+            scans.push({
+              scanId: entry.name,
+              summary: parsed.summary,
+              overallDecision: parsed.overallDecision,
+            });
+          } catch {
+            scans.push({ scanId: entry.name });
+          }
+        }
+        sendJson(res, 200, { scans: scans.reverse() });
+      } catch (err) {
+        sendJson(res, 500, {
+          error: err instanceof Error ? err.message : 'Failed to list Shield scans',
+        });
+      }
+      return;
+    }
+
     // --- Observatory & Telemetry API ---
     const observeMatch = pathname.match(/^\/api\/observe\/(.+)$/);
     if (observeMatch) {

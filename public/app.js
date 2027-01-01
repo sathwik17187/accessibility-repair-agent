@@ -1868,3 +1868,172 @@ runEvalBtn.addEventListener('click', async () => {
     appendLog(evalEventLogEl, `Failed: ${err.message}`);
   }
 });
+
+
+// --- Path Picker & Standalone Shield Cybersecurity UI ---
+const pickAgentsBtn = document.getElementById('pick-agents-btn');
+const pickShieldBtn = document.getElementById('pick-shield-btn');
+const agentsExperience = document.getElementById('agents-experience');
+const shieldExperience = document.getElementById('shield-experience');
+
+function selectExperiencePath(pathName) {
+  const isAgents = pathName === 'agents';
+  pickAgentsBtn.classList.toggle('active', isAgents);
+  pickAgentsBtn.setAttribute('aria-pressed', String(isAgents));
+  agentsExperience.classList.toggle('hidden', !isAgents);
+
+  pickShieldBtn.classList.toggle('active', !isAgents);
+  pickShieldBtn.setAttribute('aria-pressed', String(!isAgents));
+  shieldExperience.classList.toggle('hidden', isAgents);
+}
+
+pickAgentsBtn.addEventListener('click', () => selectExperiencePath('agents'));
+pickShieldBtn.addEventListener('click', () => selectExperiencePath('shield'));
+
+const shieldForm = document.getElementById('shield-form');
+const shieldInputMode = document.getElementById('shield-input-mode');
+const shieldPasteWrap = document.getElementById('shield-paste-wrap');
+const shieldPathWrap = document.getElementById('shield-path-wrap');
+const shieldRunWrap = document.getElementById('shield-run-wrap');
+const shieldPatchText = document.getElementById('shield-patch-text');
+const shieldPatchesPath = document.getElementById('shield-patches-path');
+const shieldFromRun = document.getElementById('shield-from-run');
+const shieldStatusBadge = document.getElementById('shield-status-badge');
+const shieldRunBtn = document.getElementById('shield-run-btn');
+const shieldExportBtn = document.getElementById('shield-export-btn');
+const shieldResultsEl = document.getElementById('shield-results');
+
+let currentShieldReport = null;
+
+shieldInputMode.addEventListener('change', () => {
+  const mode = shieldInputMode.value;
+  shieldPasteWrap.classList.toggle('hidden', mode !== 'paste');
+  shieldPathWrap.classList.toggle('hidden', mode !== 'path');
+  shieldRunWrap.classList.toggle('hidden', mode !== 'from-run');
+});
+
+document.getElementById('shield-sample-safe').addEventListener('click', () => {
+  shieldInputMode.value = 'paste';
+  shieldInputMode.dispatchEvent(new Event('change'));
+  shieldPatchText.value = [
+    '--- a/src/components/CheckoutForm.tsx',
+    '+++ b/src/components/CheckoutForm.tsx',
+    '@@ -10,1 +10,2 @@',
+    '-      <input id="coupon" name="coupon" type="text" />',
+    '+      <label htmlFor="coupon">Coupon code</label>',
+    '+      <input id="coupon" name="coupon" type="text" />',
+  ].join('\n');
+});
+
+document.getElementById('shield-sample-bad').addEventListener('click', () => {
+  shieldInputMode.value = 'paste';
+  shieldInputMode.dispatchEvent(new Event('change'));
+  shieldPatchText.value = [
+    '--- a/.env',
+    '+++ b/.env',
+    '+API_KEY=sk-testsecretvalue1234567890',
+    '--- a/src/widget.ts',
+    '+++ b/src/widget.ts',
+    '+el.innerHTML = userInput;',
+    '+eval(payload);',
+  ].join('\n');
+});
+
+shieldExportBtn.addEventListener('click', () => {
+  if (!currentShieldReport) return;
+  const blob = new Blob([JSON.stringify(currentShieldReport, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${currentShieldReport.scanId}-s1-patch-gate.json`;
+  a.click();
+  URL.revokeObjectURL(url);
+});
+
+function renderShieldResults(report, auditVerification) {
+  currentShieldReport = report;
+  shieldExportBtn.disabled = false;
+
+  document.getElementById('shield-kpi-decision').textContent = report.overallDecision.toUpperCase();
+  document.getElementById('shield-kpi-total').textContent = String(report.summary.totalPatches);
+  document.getElementById('shield-kpi-approved').textContent = String(report.summary.approved);
+  document.getElementById('shield-kpi-review').textContent = String(report.summary.review);
+  document.getElementById('shield-kpi-blocked').textContent = String(report.summary.blocked);
+  document.getElementById('shield-kpi-auditlog').textContent = auditVerification?.valid ? 'Verified' : 'Tampered';
+
+  const badgeVariant =
+    report.overallDecision === 'approve' ? 'ok' : report.overallDecision === 'review' ? 'warn' : 'err';
+  setBadge(shieldStatusBadge, `Gate: ${report.overallDecision}`, badgeVariant);
+
+  clearElement(shieldResultsEl);
+  if (report.patches.length === 0) {
+    shieldResultsEl.appendChild(makeEl('p', 'muted', 'No .patch or .diff files were found in the selected source.'));
+    return;
+  }
+
+  for (const patch of report.patches) {
+    const card = makeEl('div', 'subcard');
+    const header = document.createElement('div');
+    header.style.display = 'flex';
+    header.style.justifyContent = 'space-between';
+    header.style.alignItems = 'center';
+    header.style.gap = '0.5rem';
+
+    header.appendChild(makeEl('strong', '', `${patch.patchFile} (${patch.targetFiles.join(', ') || 'unknown file'})`));
+    const pVariant = patch.decision === 'approve' ? 'badge-ok' : patch.decision === 'review' ? 'badge-warn' : 'badge-err';
+    header.appendChild(makeEl('span', `badge ${pVariant}`, patch.decision));
+    card.appendChild(header);
+
+    card.appendChild(
+      makeEl('p', 'muted', `Changed lines: ${patch.changedLines} (+${patch.addedLines} / -${patch.removedLines})`)
+    );
+
+    if (patch.findings.length === 0) {
+      card.appendChild(makeEl('p', 'muted', 'No security issues matched. Patch is safe to review/apply.'));
+    } else {
+      const ul = makeEl('ul', 'simple-list');
+      for (const f of patch.findings) {
+        const li = document.createElement('li');
+        li.textContent = `[${f.decision.toUpperCase()}] ${f.ruleId} (${f.targetFile}:${f.lineNumber}) — ${f.reason} | ${f.matchedLine}`;
+        ul.appendChild(li);
+      }
+      card.appendChild(ul);
+    }
+    shieldResultsEl.appendChild(card);
+  }
+}
+
+shieldForm.addEventListener('submit', async (ev) => {
+  ev.preventDefault();
+  shieldRunBtn.disabled = true;
+  shieldExportBtn.disabled = true;
+  setBadge(shieldStatusBadge, 'Scanning…', 'running');
+
+  const mode = shieldInputMode.value;
+  const payload = {};
+  if (mode === 'paste') {
+    payload.patchContent = shieldPatchText.value;
+    payload.patchName = 'pasted.patch';
+  } else if (mode === 'path') {
+    payload.patchesPath = shieldPatchesPath.value.trim();
+  } else {
+    payload.fromRunId = shieldFromRun.value.trim();
+  }
+
+  try {
+    const res = await fetch('/api/shield/patch-gate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Patch gate failed');
+    renderShieldResults(data.report, data.auditLogVerification);
+  } catch (err) {
+    setBadge(shieldStatusBadge, 'Error', 'err');
+    clearElement(shieldResultsEl);
+    shieldResultsEl.appendChild(makeEl('p', 'muted', `Error: ${err.message}`));
+  } finally {
+    shieldRunBtn.disabled = false;
+  }
+});

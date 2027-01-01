@@ -26,3 +26,46 @@ export const LoadedPatchFileSchema = z.object({
 });
 
 export type LoadedPatchFile = z.infer<typeof LoadedPatchFileSchema>;
+
+export const PatchDecisionSchema = z.enum(['approve', 'review', 'block']);
+export type PatchDecision = z.infer<typeof PatchDecisionSchema>;
+
+export const PatchFindingSchema = z.object({
+  ruleId: z.string(),
+  decision: z.enum(['review', 'block']),
+  targetFile: z.string(),
+  lineNumber: z.number().int().min(0),
+  matchedLine: z.string(),
+  reason: z.string(),
+});
+
+export type PatchFinding = z.infer<typeof PatchFindingSchema>;
+
+export const PatchEvaluationSchema = z.object({
+  patchFile: z.string(),
+  targetFiles: z.array(z.string()),
+  changedLines: z.number().int().min(0),
+  addedLines: z.number().int().min(0),
+  removedLines: z.number().int().min(0),
+  decision: PatchDecisionSchema,
+  findings: z.array(PatchFindingSchema),
+});
+
+export type PatchEvaluation = z.infer<typeof PatchEvaluationSchema>;
+
+export const PatchGateReportSchema = z.object({
+  schemaVersion: z.literal('1.0'),
+  scanId: z.string(),
+  generatedAt: z.string(),
+  source: z.enum(['direct', 'from-run']),
+  summary: z.object({
+    totalPatches: z.number().int().min(0),
+    approved: z.number().int().min(0),
+    review: z.number().int().min(0),
+    blocked: z.number().int().min(0),
+  }),
+  overallDecision: PatchDecisionSchema,
+  patches: z.array(PatchEvaluationSchema),
+});
+
+export type PatchGateReport = z.infer<typeof PatchGateReportSchema>;
