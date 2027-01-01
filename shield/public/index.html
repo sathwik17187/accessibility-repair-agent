@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Shield — Standalone Cybersecurity Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="shield-dot" aria-hidden="true"></span>
+      <div>
+        <h1>Shield Cybersecurity</h1>
+        <p class="subtitle">Standalone patch gate, web security audit, prompt-injection defence &amp; tamper-evident logs</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="scan-status-badge" class="badge badge-idle">Idle</span>
+      <span id="log-integrity-badge" class="badge badge-idle">Log: —</span>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="disclaimer" role="note">
+      Automated cybersecurity checks reduce risk but do not guarantee complete security. This dashboard runs independently of the Accessibility Agents pipeline.
+    </div>
+
+    <section class="card form-panel" aria-label="Cybersecurity Scan Configuration">
+      <h2>Run Security Scan</h2>
+      <form id="scan-form" class="scan-grid">
+        <div class="field span-2">
+          <label for="target-urls">Target URL(s) — one per line (read-only GET header, cookie, link &amp; secret checks)</label>
+          <textarea id="target-urls" rows="2" placeholder="http://127.0.0.1:4173/demo-target"></textarea>
+        </div>
+        <div class="field">
+          <label for="patches-path">Patch File or Folder (optional)</label>
+          <input id="patches-path" type="text" placeholder="e.g. ./my-patches" />
+        </div>
+        <div class="field">
+          <label for="from-run-select">Optional: Import Patches from Run (read-only)</label>
+          <select id="from-run-select">
+            <option value="">None (direct input only)</option>
+          </select>
+        </div>
+        <div class="field span-2">
+          <label for="injection-text">Prompt-Injection Text / HTML Snippet (optional)</label>
+          <textarea id="injection-text" rows="2" placeholder="Paste untrusted HTML, comments, or patch text to scan for hidden instructions..."></textarea>
+        </div>
+        <div class="actions span-2">
+          <button id="run-scan-btn" class="btn btn-primary" type="submit">Run Cybersecurity Scan</button>
+          <span id="form-error" class="error-text" role="alert"></span>
+        </div>
+      </form>
+    </section>
+
+    <section class="kpi-grid" aria-label="Security Summary">
+      <div class="card kpi">
+        <span class="kpi-label">Overall Status</span>
+        <strong id="kpi-overall" class="kpi-value">—</strong>
+      </div>
+      <div class="card kpi">
+        <span class="kpi-label">Patch Gate</span>
+        <strong id="kpi-patches" class="kpi-value">0</strong>
+      </div>
+      <div class="card kpi">
+        <span class="kpi-label">Security Findings</span>
+        <strong id="kpi-security" class="kpi-value">0</strong>
+      </div>
+      <div class="card kpi">
+        <span class="kpi-label">Injection Risk</span>
+        <strong id="kpi-injection" class="kpi-value">—</strong>
+      </div>
+      <div class="card kpi">
+        <span class="kpi-label">Log Entries</span>
+        <strong id="kpi-log-count" class="kpi-value">0</strong>
+      </div>
+    </section>
+
+    <div class="tabs" role="tablist" aria-label="Cybersecurity sections">
+      <button id="tab-overview" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-overview">Overview &amp; Log Integrity</button>
+      <button id="tab-patches" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-patches">Patch Gate</button>
+      <button id="tab-security" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-security">Security Findings</button>
+      <button id="tab-injection" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-injection">Prompt-Injection Warnings</button>
+      <button id="tab-export" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-export">Export</button>
+    </div>
+
+    <section id="panel-overview" class="card panel" role="tabpanel" aria-labelledby="tab-overview">
+      <h2>Saved Scans &amp; Hash-Chain Integrity</h2>
+      <p id="overview-integrity-detail" class="muted">Run a scan above or select a previous scan below.</p>
+      <ul id="scans-list" class="scans-list"></ul>
+    </section>
+
+    <section id="panel-patches" class="card panel hidden" role="tabpanel" aria-labelledby="tab-patches">
+      <h2>Patch Security Gate Results</h2>
+      <div id="patches-container"><p class="muted">No patches evaluated yet.</p></div>
+    </section>
+
+    <section id="panel-security" class="card panel hidden" role="tabpanel" aria-labelledby="tab-security">
+      <h2>Web Security Findings</h2>
+      <div id="security-container"><p class="muted">No web security findings yet.</p></div>
+    </section>
+
+    <section id="panel-injection" class="card panel hidden" role="tabpanel" aria-labelledby="tab-injection">
+      <h2>Prompt-Injection Warnings</h2>
+      <div id="injection-container"><p class="muted">No prompt-injection scan run yet.</p></div>
+    </section>
+
+    <section id="panel-export" class="card panel hidden" role="tabpanel" aria-labelledby="tab-export">
+      <h2>Export Security Reports</h2>
+      <p class="muted">All exports are redacted before writing. HTML export escapes all untrusted text safely.</p>
+      <div class="export-row">
+        <button id="exp-json" class="btn btn-secondary" type="button" disabled>Export JSON</button>
+        <button id="exp-md" class="btn btn-secondary" type="button" disabled>Export Markdown</button>
+        <button id="exp-html" class="btn btn-secondary" type="button" disabled>Export HTML</button>
+        <button id="exp-sarif" class="btn btn-secondary" type="button" disabled>Export SARIF</button>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

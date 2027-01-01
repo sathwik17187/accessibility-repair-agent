@@ -120,3 +120,64 @@ export const SecurityAuditReportSchema = z.object({
 });
 
 export type SecurityAuditReport = z.infer<typeof SecurityAuditReportSchema>;
+
+export const InjectionRiskLevelSchema = z.enum(['clean', 'suspicious', 'high-risk']);
+export type InjectionRiskLevel = z.infer<typeof InjectionRiskLevelSchema>;
+
+export const InjectionCategorySchema = z.enum([
+  'instruction-override',
+  'hidden-carrier',
+  'comment-carrier',
+  'zero-width-unicode',
+  'encoded-payload',
+  'exfiltration',
+]);
+export type InjectionCategory = z.infer<typeof InjectionCategorySchema>;
+
+export const InjectionFindingSchema = z.object({
+  id: z.string(),
+  sourceLabel: z.string(),
+  ruleId: z.string(),
+  category: InjectionCategorySchema,
+  risk: z.enum(['suspicious', 'high-risk']),
+  evidence: z.string().max(400),
+  reason: z.string(),
+});
+export type InjectionFinding = z.infer<typeof InjectionFindingSchema>;
+
+export const InjectionReportSchema = z.object({
+  schemaVersion: z.literal('1.0'),
+  scanId: z.string(),
+  generatedAt: z.string(),
+  sourcesScanned: z.number().int().min(0),
+  overallRisk: InjectionRiskLevelSchema,
+  summary: z.object({
+    totalFindings: z.number().int().min(0),
+    highRisk: z.number().int().min(0),
+    suspicious: z.number().int().min(0),
+    byCategory: z.record(z.string(), z.number().int().min(0)),
+  }),
+  findings: z.array(InjectionFindingSchema),
+  skipped: z.array(z.object({ source: z.string(), reason: z.string() })),
+  disclaimer: z.string(),
+});
+export type InjectionReport = z.infer<typeof InjectionReportSchema>;
+
+export const FinalSecurityReportSchema = z.object({
+  schemaVersion: z.literal('1.0'),
+  scanId: z.string(),
+  generatedAt: z.string(),
+  overallStatus: z.enum(['pass', 'warn', 'block']),
+  auditLogIntegrity: AuditLogVerificationSchema,
+  patchGate: PatchGateReportSchema.nullable(),
+  securityAudit: SecurityAuditReportSchema.nullable(),
+  injectionReport: InjectionReportSchema.nullable(),
+  exports: z.object({
+    json: z.string(),
+    markdown: z.string(),
+    html: z.string(),
+    sarif: z.string(),
+  }),
+  disclaimer: z.string(),
+});
+export type FinalSecurityReport = z.infer<typeof FinalSecurityReportSchema>;

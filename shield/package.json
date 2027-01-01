@@ -6,6 +6,9 @@
   "main": "dist/cli.js",
   "scripts": {
     "build": "tsc",
+    "dev": "tsx src/server.ts",
+    "start": "node dist/server.js",
+    "shield": "tsx src/cli.ts",
     "test": "vitest run"
   },
   "dependencies": {

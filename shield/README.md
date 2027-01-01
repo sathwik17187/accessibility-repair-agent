@@ -1,8 +1,14 @@
 # Shield — Standalone Cybersecurity Pipeline (Separate from Accessibility Agents)
 
-> **Status: Plan only.** Nothing inside `shield/` has been built or run yet.
+> **Current Status (Phases 0–4 Standalone Cybersecurity Pipeline complete & tested):**
+> - [x] **Phase 0 — Setup, Masking & Tamper-Evident Logs** (`9ef8528`) — `shield/src/core/inputLoader.ts`, `shield/src/core/redact.ts`, `shield/src/core/auditLog.ts`, `shield/tests/phase0.test.ts` (`8/8` passing).
+> - [x] **Phase 1 — Patch Security Gate** (`6f852aa`) — `shield/src/security/patchGate.ts`, `shield/tests/phase1.test.ts` (`5/5` passing). *(Note: commit `6f852aa` also added the unified Path Picker UI in the root app.)*
+> - [x] **Phase 2 — Web Security Auditor** (`7e7c689`) — `shield/src/security/securityAuditor.ts`, `shield/tests/phase2.test.ts` (`4/4` passing).
+> - [x] **Phase 3 — Prompt-Injection Defence** — `shield/src/security/injectionGuard.ts`, `shield/tests/phase3.test.ts` (`5/5` passing).
+> - [x] **Phase 4 — Standalone Cybersecurity Dashboard (`127.0.0.1:4174`) & Final Report** — `shield/src/report/securityReport.ts`, `shield/src/cli.ts`, `shield/src/server.ts`, `shield/public/`, `shield/tests/phase4.test.ts` (JSON / MD / escaped HTML / SARIF exports + live hash-chain verification).
+> - [ ] **Phases 5–7 — Optional Accessibility Extras** *(kept separate from Cybersecurity UI)*
 >
-> **Strict isolation rule:** Shield lives entirely inside its own `shield/` folder with its own `package.json`, `tsconfig.json`, server, dashboard, tests, and output folder (`shield/runs/`). **None of the existing Accessibility Agents files outside `shield/` are edited.**
+> **Strict isolation rule:** Shield lives inside its own `shield/` folder with its own `package.json`, `tsconfig.json`, tests, and output folder (`shield/runs/`). New Shield phases do not edit existing Accessibility Agents files outside `shield/`.
 
 ---
 
