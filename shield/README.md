@@ -6,7 +6,11 @@
 > - [x] **Phase 2 — Web Security Auditor** (`7e7c689`) — `shield/src/security/securityAuditor.ts`, `shield/tests/phase2.test.ts` (`4/4` passing).
 > - [x] **Phase 3 — Prompt-Injection Defence** — `shield/src/security/injectionGuard.ts`, `shield/tests/phase3.test.ts` (`5/5` passing).
 > - [x] **Phase 4 — Standalone Cybersecurity Dashboard (`127.0.0.1:4174`) & Final Report** — `shield/src/report/securityReport.ts`, `shield/src/cli.ts`, `shield/src/server.ts`, `shield/public/`, `shield/tests/phase4.test.ts` (JSON / MD / escaped HTML / SARIF exports + live hash-chain verification).
-> - [ ] **Phases 5–7 — Optional Accessibility Extras** *(kept separate from Cybersecurity UI)*
+> - [x] **Phase 5 — Deeper Accessibility Checks (Optional Extra)** — `shield/src/a11y-extras/deepA11y.ts`, `shield/src/a11y-extras/cli.ts`, `shield/tests/phase5.test.ts` (light/dark contrast, `320×640` reflow, `390×844` mobile target sizes, video captions/autoplay, reduced motion — separate from Cybersecurity UI).
+> - [x] **Phase 6 — Blocked Journeys (Optional Extra)** — `shield/src/a11y-extras/blockedJourneys.ts`, `shield/tests/phase6.test.ts` (classifies journeys as `blocked` / `degraded` / `clear` by affected user group).
+> - [x] **Phase 7 — Before / After Screen-Reader View (Optional Extra)** — `shield/src/a11y-extras/screenReaderDiff.ts`, `shield/tests/phase7.test.ts` (Playwright `ariaSnapshot` diff + lost-name regression warnings).
+>
+> **All 8 Shield phases (0–7) are implemented and verified!**
 >
 > **Strict isolation rule:** Shield lives inside its own `shield/` folder with its own `package.json`, `tsconfig.json`, tests, and output folder (`shield/runs/`). New Shield phases do not edit existing Accessibility Agents files outside `shield/`.
 
